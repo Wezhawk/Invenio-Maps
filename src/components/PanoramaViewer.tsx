@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import type { Panorama } from "../lib/supabase";
+import { panoramaUrl } from "../lib/supabase";
+
+type Props = {
+  panorama: Panorama;
+  onExit: () => void;
+  onMove: (direction: "forward" | "back" | "left" | "right") => void;
+  onViewHeading: (heading: number) => void;
+  notice: string;
+};
+
+export default function PanoramaViewer({
+  panorama,
+  onExit,
+  onMove,
+  onViewHeading,
+  notice,
+}: Props) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const yawRef = useRef(0);
+  const pitchRef = useRef(0);
+  const pointerRef = useRef({ active: false, x: 0, y: 0 });
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageError, setImageError] = useState("");
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    host.focus();
+    yawRef.current = 0;
+    pitchRef.current = 0;
+    setImageLoaded(false);
+    setImageError("");
+    onViewHeading(panorama.heading_degrees);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 1100);
+    camera.rotation.order = "YXZ";
+    cameraRef.current = camera;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    host.appendChild(renderer.domElement);
+
+    const geometry = new THREE.SphereGeometry(500, 72, 48);
+    const material = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
+    const sphere = new THREE.Mesh(geometry, material);
+    scene.add(sphere);
+
+    let disposed = false;
+    let animationFrame = 0;
+    let texture: THREE.Texture | null = null;
+    const textureLoader = new THREE.TextureLoader();
+    textureLoader.load(
+      panoramaUrl(panorama.image_path),
+      (loadedTexture) => {
+        if (disposed) {
+          loadedTexture.dispose();
+          return;
+        }
+        texture = loadedTexture;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        material.map = texture;
+        material.needsUpdate = true;
+        setImageLoaded(true);
+      },
+      undefined,
+      (error) => {
+        console.error("Could not load panorama image.", error);
+        setImageError("This panorama could not be loaded. Check the image storage connection and try again.");
+      },
+    );
+
+    const resize = () => {
+      const width = host.clientWidth;
+      const height = host.clientHeight;
+      if (!width || !height) return;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+    };
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(host);
+    resize();
+
+    const render = () => {
+      animationFrame = window.requestAnimationFrame(render);
+      camera.rotation.y = -Math.PI / 2 + (yawRef.current * Math.PI) / 180;
+      camera.rotation.x = (pitchRef.current * Math.PI) / 180;
+      renderer.render(scene, camera);
+    };
+    render();
+
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(animationFrame);
+      resizeObserver.disconnect();
+      texture?.dispose();
+      geometry.dispose();
+      material.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      cameraRef.current = null;
+    };
+  }, [onViewHeading, panorama.heading_degrees, panorama.id, panorama.image_path]);
+
+  const updateHeading = () => {
+    onViewHeading(panorama.heading_degrees + yawRef.current);
+  };
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest("button, .viewer-topbar, .viewer-footer")) return;
+    pointerRef.current = { active: true, x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointerRef.current.active) return;
+    const dx = event.clientX - pointerRef.current.x;
+    const dy = event.clientY - pointerRef.current.y;
+    pointerRef.current.x = event.clientX;
+    pointerRef.current.y = event.clientY;
+    yawRef.current -= dx * 0.18;
+    pitchRef.current = Math.max(-65, Math.min(65, pitchRef.current + dy * 0.14));
+    updateHeading();
+  };
+
+  const stopPointer = () => {
+    pointerRef.current.active = false;
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const directions: Record<string, "forward" | "back" | "left" | "right"> = {
+      ArrowUp: "forward",
+      ArrowDown: "back",
+      ArrowLeft: "left",
+      ArrowRight: "right",
+    };
+    const direction = directions[event.key];
+    if (direction) {
+      event.preventDefault();
+      onMove(direction);
+    } else if (event.key === "Escape") {
+      onExit();
+    }
+  };
+
+  return (
+    <div
+      className="viewer"
+      ref={hostRef}
+      role="application"
+      aria-label={`Panorama viewer: ${panorama.title}`}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={stopPointer}
+      onPointerCancel={stopPointer}
+      onKeyDown={onKeyDown}
+      onWheel={(event) => {
+        const camera = cameraRef.current;
+        if (!camera) return;
+        camera.fov = Math.max(42, Math.min(92, camera.fov + event.deltaY * 0.025));
+        camera.updateProjectionMatrix();
+      }}
+    >
+      {!imageLoaded && !imageError && <div className="viewer-status">Loading panorama…</div>}
+      {imageError && <div className="viewer-status viewer-status-error">{imageError}</div>}
+      {notice && <div className="viewer-notice" role="status">{notice}</div>}
+      <div className="viewer-topbar">
+        <button className="viewer-back" onClick={onExit}>
+          <span aria-hidden="true">←</span> All areas
+        </button>
+        <div className="viewer-location">
+          <span className="eyebrow">INVENIO MAPS</span>
+          <strong>{panorama.title}</strong>
+        </div>
+        <span className="viewer-hint">Drag to look around · Scroll to zoom</span>
+      </div>
+      <div className="viewer-controls" aria-label="Move to a nearby panorama">
+        <button
+          className="direction-button direction-up"
+          onClick={() => onMove("forward")}
+          aria-label="Move forward"
+          title="Move forward (↑)"
+        >
+          ↑
+        </button>
+        <button
+          className="direction-button direction-left"
+          onClick={() => onMove("left")}
+          aria-label="Move left"
+          title="Move left (←)"
+        >
+          ←
+        </button>
+        <button
+          className="direction-button direction-down"
+          onClick={() => onMove("back")}
+          aria-label="Move backward"
+          title="Move backward (↓)"
+        >
+          ↓
+        </button>
+        <button
+          className="direction-button direction-right"
+          onClick={() => onMove("right")}
+          aria-label="Move right"
+          title="Move right (→)"
+        >
+          →
+        </button>
+      </div>
+      <div className="viewer-footer">
+        <span>↑ ↓ ← → to move</span>
+        <span>ESC to leave</span>
+      </div>
+    </div>
+  );
+}

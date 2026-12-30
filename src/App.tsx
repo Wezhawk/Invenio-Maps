@@ -1,0 +1,526 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowDownRight,
+  ArrowRight,
+  Compass,
+  ImagePlus,
+  LogIn,
+  LogOut,
+  MapPin,
+  Plus,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import type { Session } from "@supabase/supabase-js";
+import { findNextPanorama, normalizeHeading } from "./lib/navigation";
+import { readPanoramaMetadata } from "./lib/metadata";
+import {
+  isSupabaseConfigured,
+  panoramaUrl,
+  supabase,
+  type Area,
+  type Panorama,
+} from "./lib/supabase";
+
+const PanoramaViewer = lazy(() => import("./components/PanoramaViewer"));
+
+type DraftMetadata = {
+  latitude: string;
+  longitude: string;
+  heading: string;
+  altitude: string;
+};
+
+const emptyMetadata: DraftMetadata = {
+  latitude: "",
+  longitude: "",
+  heading: "0",
+  altitude: "",
+};
+
+function App() {
+  const [areas, setAreas] = useState<Area[]>([]);
+  const [panoramas, setPanoramas] = useState<Panorama[]>([]);
+  const [session, setSession] = useState<Session | null>(null);
+  const [selectedArea, setSelectedArea] = useState<string | null>(null);
+  const [activePanorama, setActivePanorama] = useState<Panorama | null>(null);
+  const [viewHeading, setViewHeading] = useState(0);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [areaName, setAreaName] = useState("");
+  const [areaDescription, setAreaDescription] = useState("");
+  const [uploadArea, setUploadArea] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [draftMetadata, setDraftMetadata] = useState<DraftMetadata>(emptyMetadata);
+  const [loading, setLoading] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const loadContent = useCallback(async () => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+    setError("");
+    const [areaResult, panoramaResult] = await Promise.all([
+      supabase.from("areas").select("*").order("created_at", { ascending: false }),
+      supabase.from("panoramas").select("*").order("created_at", { ascending: false }),
+    ]);
+    if (areaResult.error) throw areaResult.error;
+    if (panoramaResult.error) throw panoramaResult.error;
+    setAreas((areaResult.data ?? []) as Area[]);
+    setPanoramas((panoramaResult.data ?? []) as Panorama[]);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+    void supabase.auth.getSession().then(({ data, error: authError }) => {
+      if (authError) {
+        setError(authError.message);
+        return;
+      }
+      setSession(data.session);
+    });
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    void loadContent().catch((loadError: Error) => {
+      setError(loadError.message);
+      setLoading(false);
+    });
+    return () => data.subscription.unsubscribe();
+  }, [loadContent]);
+
+  const visibleAreas = useMemo(
+    () => areas.filter((area) => panoramas.some((pano) => pano.area_id === area.id)),
+    [areas, panoramas],
+  );
+  const shownArea = areas.find((area) => area.id === selectedArea) ?? null;
+  const areaPanoramas = useMemo(
+    () => panoramas.filter((pano) => pano.area_id === selectedArea),
+    [panoramas, selectedArea],
+  );
+
+  const clearAlerts = () => {
+    setError("");
+    setMessage("");
+  };
+
+  const signIn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!supabase) return;
+    clearAlerts();
+    setWorking(true);
+    const { error: authError } = await supabase.auth.signInWithPassword({
+      email: loginEmail.trim(),
+      password: loginPassword,
+    });
+    setWorking(false);
+    if (authError) setError(authError.message);
+    else {
+      setLoginPassword("");
+      setMessage("Signed in. Admin tools are available if this account is authorized.");
+    }
+  };
+
+  const signOut = async () => {
+    if (!supabase) return;
+    const { error: authError } = await supabase.auth.signOut();
+    if (authError) setError(authError.message);
+    else setMessage("Signed out.");
+  };
+
+  const createArea = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!supabase || !areaName.trim()) return;
+    clearAlerts();
+    setWorking(true);
+    const { error: insertError } = await supabase
+      .from("areas")
+      .insert({ name: areaName.trim(), description: areaDescription.trim() });
+    setWorking(false);
+    if (insertError) {
+      setError(insertError.message);
+      return;
+    }
+    setAreaName("");
+    setAreaDescription("");
+    setMessage("Area created.");
+    try {
+      await loadContent();
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    }
+  };
+
+  const chooseFile = async (nextFile: File | null) => {
+    setFile(nextFile);
+    setDraftMetadata(emptyMetadata);
+    clearAlerts();
+    if (!nextFile) return;
+    try {
+      const metadata = await readPanoramaMetadata(nextFile);
+      setDraftMetadata({
+        latitude: metadata.latitude?.toString() ?? "",
+        longitude: metadata.longitude?.toString() ?? "",
+        heading: metadata.headingDegrees.toString(),
+        altitude: metadata.altitudeMeters?.toString() ?? "",
+      });
+    } catch (metadataError) {
+      setError(
+        `Could not read image metadata. Enter the location manually to continue. ${
+          (metadataError as Error).message
+        }`,
+      );
+    }
+  };
+
+  const uploadPanorama = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!supabase || !file || !uploadArea) return;
+    const latitude = Number(draftMetadata.latitude);
+    const longitude = Number(draftMetadata.longitude);
+    const heading = Number(draftMetadata.heading);
+    const altitude =
+      draftMetadata.altitude.trim() === "" ? null : Number(draftMetadata.altitude);
+    if (
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180 ||
+      !Number.isFinite(heading) ||
+      (altitude !== null && !Number.isFinite(altitude))
+    ) {
+      setError("Enter valid latitude, longitude, heading, and altitude values.");
+      return;
+    }
+    clearAlerts();
+    setWorking(true);
+    const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
+    const imagePath = `${uploadArea}/${crypto.randomUUID()}.${extension}`;
+    const { error: storageError } = await supabase.storage
+      .from("panoramas")
+      .upload(imagePath, file, {
+        cacheControl: "3600",
+        contentType: file.type || "image/jpeg",
+        upsert: false,
+      });
+    if (storageError) {
+      setWorking(false);
+      setError(storageError.message);
+      return;
+    }
+    const { error: recordError } = await supabase.from("panoramas").insert({
+      area_id: uploadArea,
+      title: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "),
+      image_path: imagePath,
+      latitude,
+      longitude,
+      heading_degrees: normalizeHeading(heading),
+      altitude_m: altitude,
+    });
+    if (recordError) {
+      const { error: cleanupError } = await supabase.storage
+        .from("panoramas")
+        .remove([imagePath]);
+      setWorking(false);
+      setError(
+        cleanupError
+          ? `Could not save panorama metadata (${recordError.message}) or remove its uploaded image (${cleanupError.message}).`
+          : `Could not save panorama metadata: ${recordError.message}`,
+      );
+      return;
+    }
+    setWorking(false);
+    setFile(null);
+    setDraftMetadata(emptyMetadata);
+    setMessage("Panorama uploaded.");
+    try {
+      await loadContent();
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    }
+  };
+
+  const removePanorama = async (panorama: Panorama) => {
+    if (!supabase || !window.confirm(`Remove “${panorama.title}”?`)) return;
+    clearAlerts();
+    setWorking(true);
+    const { error: storageError } = await supabase.storage
+      .from("panoramas")
+      .remove([panorama.image_path]);
+    if (storageError) {
+      setWorking(false);
+      setError(storageError.message);
+      return;
+    }
+    const { error: recordError } = await supabase
+      .from("panoramas")
+      .delete()
+      .eq("id", panorama.id);
+    setWorking(false);
+    if (recordError) {
+      setError(`Image removed, but its panorama record could not be deleted: ${recordError.message}`);
+      return;
+    }
+    setMessage("Panorama removed.");
+    if (activePanorama?.id === panorama.id) setActivePanorama(null);
+    try {
+      await loadContent();
+    } catch (loadError) {
+      setError((loadError as Error).message);
+    }
+  };
+
+  const move = (direction: "forward" | "back" | "left" | "right") => {
+    if (!activePanorama) return;
+    const next = findNextPanorama(activePanorama, areaPanoramas, viewHeading, direction);
+    if (!next) {
+      setMessage(`No panorama in that direction in ${shownArea?.name ?? "this area"}.`);
+      return;
+    }
+    setActivePanorama(next);
+    setViewHeading(next.heading_degrees);
+    clearAlerts();
+  };
+
+  if (activePanorama) {
+    return (
+      <Suspense fallback={<div className="viewer-loading">Opening panorama…</div>}>
+        <PanoramaViewer
+          panorama={activePanorama}
+          onExit={() => setActivePanorama(null)}
+          onMove={move}
+          onViewHeading={setViewHeading}
+          notice={message}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <main className="site-shell">
+      <header className="site-header">
+        <a
+          className="brand"
+          href="#home"
+          onClick={(event) => {
+            event.preventDefault();
+            setSelectedArea(null);
+          }}
+          aria-label="Invenio Maps home"
+        >
+          <span className="brand-mark"><Compass size={21} strokeWidth={1.7} /></span>
+          <span>INVENIO <b>MAPS</b></span>
+        </a>
+        <nav className="header-actions">
+          {session ? (
+            <button className="header-link" onClick={() => setAdminOpen((open) => !open)}>
+              <ShieldCheck size={16} /> Admin
+            </button>
+          ) : (
+            <button className="header-link" onClick={() => setAdminOpen((open) => !open)}>
+              <LogIn size={16} /> Admin sign in
+            </button>
+          )}
+        </nav>
+      </header>
+
+      <section className={`hero ${shownArea ? "hero-compact" : ""}`}>
+        <div className="hero-wash" />
+        <div className="hero-content">
+          <div className="eyebrow hero-eyebrow"><span /> FIELD NOTES, FROM ABOVE</div>
+          <h1>{shownArea ? shownArea.name : <>A place is more<br />than a pin on a map.</>}</h1>
+          <p>
+            {shownArea
+              ? shownArea.description || "Move through this place, one panorama at a time."
+              : "Step inside a landscape. Explore it from the air, one connected panorama at a time."}
+          </p>
+          <div className="hero-meta">
+            <span><MapPin size={14} /> {shownArea ? `${areaPanoramas.length} viewpoints` : `${visibleAreas.length} areas to explore`}</span>
+            {!shownArea && <span className="hero-divider" />}
+            {!shownArea && <span>Curated aerial perspectives</span>}
+          </div>
+          {shownArea && (
+            <button className="text-button" onClick={() => setSelectedArea(null)}>
+              ← Back to all areas
+            </button>
+          )}
+        </div>
+        <div className="hero-index"><span>01</span> / EXPLORE</div>
+      </section>
+
+      {(error || message) && (
+        <div className={`alert ${error ? "alert-error" : "alert-success"}`} role="status">
+          {error || message}
+          <button aria-label="Dismiss message" onClick={clearAlerts}><X size={15} /></button>
+        </div>
+      )}
+
+      <section className="explore-section">
+        <div className="section-heading">
+          <div>
+            <div className="eyebrow">{shownArea ? "THE VIEWPOINTS" : "PLACES TO EXPLORE"}</div>
+            <h2>{shownArea ? "Around here" : "Open an area"}</h2>
+          </div>
+          {shownArea && <span className="section-count">{areaPanoramas.length} panoramas</span>}
+        </div>
+
+        {!isSupabaseConfigured ? (
+          <div className="empty-state setup-state">
+            <span className="empty-icon"><Compass size={23} /></span>
+            <h3>Your map starts here.</h3>
+            <p>Connect a Supabase project to publish areas and panorama spheres. Setup steps are in the project README.</p>
+            <button className="outline-button" onClick={() => setAdminOpen(true)}>View admin setup</button>
+          </div>
+        ) : loading ? (
+          <div className="loading-state"><span className="spinner" /> Loading places</div>
+        ) : shownArea ? (
+          areaPanoramas.length ? (
+            <div className="panorama-grid">
+              {areaPanoramas.map((panorama, index) => (
+                <article className="panorama-card" key={panorama.id}>
+                  <button className="panorama-image" onClick={() => {
+                    clearAlerts();
+                    setActivePanorama(panorama);
+                    setViewHeading(panorama.heading_degrees);
+                  }}>
+                    <img src={panoramaUrl(panorama.image_path)} alt="" loading="lazy" />
+                    <span className="image-number">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="image-open"><ArrowDownRight size={22} /></span>
+                  </button>
+                  <div className="card-caption">
+                    <div><h3>{panorama.title}</h3><span>{panorama.latitude === null ? "Location not set" : `${panorama.latitude.toFixed(5)}, ${panorama.longitude?.toFixed(5)}`}</span></div>
+                    {session && <button className="icon-button delete-button" onClick={() => void removePanorama(panorama)} aria-label={`Remove ${panorama.title}`} title="Remove panorama"><X size={16} /></button>}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state">
+              <span className="empty-icon"><ImagePlus size={23} /></span>
+              <h3>No panoramas here yet.</h3>
+              <p>Admins can add the first viewpoint from the admin panel.</p>
+              <button className="outline-button" onClick={() => setAdminOpen(true)}>Open admin tools</button>
+            </div>
+          )
+        ) : visibleAreas.length ? (
+          <div className="area-grid">
+            {visibleAreas.map((area, index) => {
+              const areaImages = panoramas.filter((pano) => pano.area_id === area.id);
+              const cover = areaImages[0];
+              return (
+                <button className="area-card" key={area.id} onClick={() => setSelectedArea(area.id)}>
+                  <div className="area-image">
+                    {cover && <img src={panoramaUrl(cover.image_path)} alt="" loading="lazy" />}
+                    <span className="image-number">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="area-arrow"><ArrowRight size={19} /></span>
+                  </div>
+                  <div className="area-caption">
+                    <div><h3>{area.name}</h3><p>{area.description || `${areaImages.length} aerial viewpoints`}</p></div>
+                    <span className="area-total">{String(areaImages.length).padStart(2, "0")} <small>VIEWS</small></span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="empty-state">
+            <span className="empty-icon"><MapPin size={23} /></span>
+            <h3>No areas published yet.</h3>
+            <p>Check back soon for the first place to explore.</p>
+          </div>
+        )}
+      </section>
+
+      {adminOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setAdminOpen(false);
+        }}>
+          <section className="admin-panel" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+            <div className="admin-heading">
+              <div><div className="eyebrow">INVENIO MAPS</div><h2 id="admin-title">Admin workspace</h2></div>
+              <button className="icon-button" onClick={() => setAdminOpen(false)} aria-label="Close admin workspace"><X size={19} /></button>
+            </div>
+            {!isSupabaseConfigured ? (
+              <div className="setup-instructions">
+                <h3>Connect Supabase to get started</h3>
+                <ol>
+                  <li>Create a Supabase project and run <code>supabase/schema.sql</code> in its SQL Editor.</li>
+                  <li>Create an admin user in Authentication → Users, then add its user ID to <code>public.admin_users</code> as shown in the README.</li>
+                  <li>Copy the project URL and publishable/anon key into <code>.env</code> for local development and GitHub Actions secrets for deployment.</li>
+                </ol>
+              </div>
+            ) : !session ? (
+              <form className="admin-form" onSubmit={(event) => void signIn(event)}>
+                <p className="form-intro">Sign in with an account already added to the admin allowlist.</p>
+                <label>Email<input type="email" autoComplete="username" value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} required /></label>
+                <label>Password<input type="password" autoComplete="current-password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} required /></label>
+                <button className="primary-button" disabled={working}>{working ? "Signing in…" : "Sign in"}</button>
+              </form>
+            ) : (
+              <div className="admin-body">
+                <div className="signed-in"><span><ShieldCheck size={16} /> Signed in as {session.user.email}</span><button className="quiet-button" onClick={() => void signOut()}><LogOut size={14} /> Sign out</button></div>
+                <form className="admin-form admin-section" onSubmit={(event) => void createArea(event)}>
+                  <div className="admin-section-heading"><h3>Create an area</h3><span>01</span></div>
+                  <label>Area name<input value={areaName} onChange={(event) => setAreaName(event.target.value)} placeholder="e.g. North Ridge" required maxLength={100} /></label>
+                  <label>Description <span className="optional">optional</span><textarea value={areaDescription} onChange={(event) => setAreaDescription(event.target.value)} placeholder="A short introduction to this place" rows={2} maxLength={500} /></label>
+                  <button className="primary-button" disabled={working}><Plus size={16} /> Create area</button>
+                </form>
+                <form className="admin-form admin-section" onSubmit={(event) => void uploadPanorama(event)}>
+                  <div className="admin-section-heading"><h3>Add a panorama</h3><span>02</span></div>
+                  {areas.length === 0 ? <p className="form-note">Create an area before uploading a panorama.</p> : (
+                    <>
+                      <label>Area<select value={uploadArea} onChange={(event) => setUploadArea(event.target.value)} required>
+                        <option value="">Choose an area</option>
+                        {areas.map((area) => <option value={area.id} key={area.id}>{area.name}</option>)}
+                      </select></label>
+                      <label className="file-picker">
+                        Panorama image
+                        <span className="file-drop">
+                          <ImagePlus size={20} />
+                          <strong>{file ? file.name : "Choose an equirectangular image"}</strong>
+                          <small>JPEG or PNG · GPS metadata is read when available</small>
+                        </span>
+                        <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={(event) => void chooseFile(event.target.files?.[0] ?? null)} required />
+                      </label>
+                      {file && (
+                        <div className="metadata-fields">
+                          <p>Image metadata <span>Review or edit the extracted position and facing.</span></p>
+                          <div className="field-pair">
+                            <label>Latitude<input type="number" step="any" min="-90" max="90" value={draftMetadata.latitude} onChange={(event) => setDraftMetadata({ ...draftMetadata, latitude: event.target.value })} required /></label>
+                            <label>Longitude<input type="number" step="any" min="-180" max="180" value={draftMetadata.longitude} onChange={(event) => setDraftMetadata({ ...draftMetadata, longitude: event.target.value })} required /></label>
+                          </div>
+                          <div className="field-pair">
+                            <label>Facing (° from north)<input type="number" step="any" value={draftMetadata.heading} onChange={(event) => setDraftMetadata({ ...draftMetadata, heading: event.target.value })} required /></label>
+                            <label>Altitude (m) <span className="optional">optional</span><input type="number" step="any" value={draftMetadata.altitude} onChange={(event) => setDraftMetadata({ ...draftMetadata, altitude: event.target.value })} /></label>
+                          </div>
+                        </div>
+                      )}
+                      <button className="primary-button" disabled={working || !file || !uploadArea}><ImagePlus size={16} /> {working ? "Uploading…" : "Upload panorama"}</button>
+                    </>
+                  )}
+                </form>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+      <footer className="site-footer">
+        <a className="brand footer-brand" href="#home"><span className="brand-mark"><Compass size={18} /></span><span>INVENIO <b>MAPS</b></span></a>
+        <span>Grounded in place. Open to explore.</span>
+        <span>© {new Date().getFullYear()} Invenio Maps</span>
+      </footer>
+    </main>
+  );
+}
+
+export default App;
