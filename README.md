@@ -1,11 +1,13 @@
 # Invenio Maps
 
+[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FWezhawk%2FInvenio-Maps%2Fmain%2Fpackage.json&query=%24.version&label=version)](https://github.com/Wezhawk/Invenio-Maps/releases)
+
 A static, GitHub Pages-ready panorama explorer. Visitors can browse public Areas and move between geotagged panorama spheres; admins sign in to create Areas and upload images. Supabase provides authentication, metadata, and public image storage.
 
 ## Supabase setup
 
 1. Create a Supabase project.
-2. In **SQL Editor**, run [`supabase/schema.sql`](./supabase/schema.sql). If you already have a project, rerun it to add the panorama pitch column.
+2. In **SQL Editor**, run [`supabase/schema.sql`](./supabase/schema.sql). If you already have a project, rerun it to add the panorama pitch and area default-panorama columns.
 3. In **Authentication → Users**, create an account for each admin. Self-service sign-up is not enabled.
 4. Add each admin’s Auth user ID to the private allowlist. In SQL Editor, replace the UUID with the user’s ID from **Authentication → Users**:
 
@@ -43,8 +45,12 @@ Open the printed local URL. Sign in through **Admin sign in**, create an Area, t
 
 The app uses relative asset paths and does not require a custom domain. The public Supabase URL and anon/publishable key are embedded in the static build by design; access control must remain in the SQL policies. Restrict Supabase Auth redirect URLs to your local dev URL and deployed Pages URL.
 
+## Releases
+
+The version in `package.json` is the source of truth for the website footer and the GitHub version badge. Run `npm version patch` (or `minor` / `major`) to update it and create a matching `v` tag, then push with `git push --follow-tags`. The release workflow checks that the tag matches `package.json` and creates a GitHub Release with generated notes.
+
 ## Navigation
 
-Use the arrow keys or on-screen arrow buttons to choose the nearest panorama in the requested direction relative to the current view. Drag (or swipe) to pull the panorama around; dragging right turns the view left. Scroll or pinch to zoom. The viewer keeps the same direction and tilt when moving between panoramas. It aligns the panorama using Photo Sphere pose metadata or DJI gimbal yaw and pitch, so the nadir appears at its correct world direction. Candidate locations are selected using their GPS bearing and distance within the current Area.
+Use the arrow keys or on-screen arrow buttons to choose the nearest panorama in the requested direction relative to the current view. Drag (or swipe) to pull the panorama around; dragging right turns the view left. Scroll or pinch to zoom. The viewer keeps the same direction and tilt when moving between panoramas. It aligns the panorama using Photo Sphere pose metadata or DJI gimbal yaw and pitch, so the nadir appears at its correct world direction. Candidate locations are selected using their GPS bearing and distance within the current Area. Admins can choose a default panorama for an area; clicking the area opens it directly, while **List all** opens its panorama list.
 
 Run `npm test` for navigation tests and `npm run build` for a production build.

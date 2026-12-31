@@ -12,7 +12,11 @@ import {
   X,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
-import { findNextPanorama, normalizeHeading } from "./lib/navigation";
+import {
+  findDefaultPanorama,
+  findNextPanorama,
+  normalizeHeading,
+} from "./lib/navigation";
 import { readPanoramaMetadata } from "./lib/metadata";
 import { createPanoramaPreview, panoramaPreviewPath } from "./lib/panoramaPreview";
 import {
@@ -22,6 +26,7 @@ import {
   type Area,
   type Panorama,
 } from "./lib/supabase";
+import packageInfo from "../package.json";
 
 const PanoramaViewer = lazy(() => import("./components/PanoramaViewer"));
 
@@ -320,6 +325,40 @@ function App() {
     }
   };
 
+  const setAreaDefaultPanorama = async (areaId: string, panoramaId: string) => {
+    if (!supabase) return;
+    if (
+      panoramaId &&
+      !panoramas.some(
+        (panorama) => panorama.id === panoramaId && panorama.area_id === areaId,
+      )
+    ) {
+      setError("Choose a panorama from this area.");
+      return;
+    }
+
+    clearAlerts();
+    setWorking(true);
+    const { error: updateError } = await supabase
+      .from("areas")
+      .update({ default_panorama_id: panoramaId || null })
+      .eq("id", areaId);
+    setWorking(false);
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+
+    setAreas((current) =>
+      current.map((area) =>
+        area.id === areaId
+          ? { ...area, default_panorama_id: panoramaId || null }
+          : area,
+      ),
+    );
+    setMessage("Default panorama updated.");
+  };
+
   const chooseFiles = async (files: File[]) => {
     clearAlerts();
     const newUploads = files.map((file) => ({
@@ -554,9 +593,28 @@ function App() {
     clearAlerts();
   };
 
+  const openArea = (area: Area) => {
+    const defaultPanorama = findDefaultPanorama(area, panoramas);
+    if (!defaultPanorama) {
+      setSelectedArea(area.id);
+      return;
+    }
+
+    clearAlerts();
+    setActivePanorama(defaultPanorama);
+    setViewHeading(defaultPanorama.heading_degrees);
+  };
+
   if (activePanorama) {
     return (
-      <Suspense fallback={<div className="viewer-loading">Opening panorama…</div>}>
+      <Suspense
+        fallback={
+          <div className="viewer-loading">
+            <img src={panoramaUrl(activePanorama.image_path)} alt="" />
+            <span>Opening panorama…</span>
+          </div>
+        }
+      >
         <PanoramaViewer
           panorama={activePanorama}
           viewHeading={viewHeading}
@@ -681,17 +739,27 @@ function App() {
               const areaImages = panoramas.filter((pano) => pano.area_id === area.id);
               const cover = areaImages[0];
               return (
-                <button className="area-card" key={area.id} onClick={() => setSelectedArea(area.id)}>
-                  <div className="area-image">
-                    {cover && <img src={panoramaUrl(cover.image_path)} alt="" loading="lazy" />}
-                    <span className="image-number">{String(index + 1).padStart(2, "0")}</span>
-                    <span className="area-arrow"><ArrowRight size={19} /></span>
+                <article className="area-card" key={area.id}>
+                  <button className="area-card-open" onClick={() => openArea(area)}>
+                    <div className="area-image">
+                      {cover && <img src={panoramaUrl(cover.image_path)} alt="" loading="lazy" />}
+                      <span className="image-number">{String(index + 1).padStart(2, "0")}</span>
+                      <span className="area-arrow"><ArrowRight size={19} /></span>
+                    </div>
+                    <div className="area-caption">
+                      <div><h3>{area.name}</h3><p>{area.description || `${areaImages.length} aerial viewpoints`}</p></div>
+                      <span className="area-total">{String(areaImages.length).padStart(2, "0")} <small>VIEWS</small></span>
+                    </div>
+                  </button>
+                  <div className="area-card-actions">
+                    <button
+                      className="area-list-button"
+                      onClick={() => setSelectedArea(area.id)}
+                    >
+                      List all <ArrowRight size={14} />
+                    </button>
                   </div>
-                  <div className="area-caption">
-                    <div><h3>{area.name}</h3><p>{area.description || `${areaImages.length} aerial viewpoints`}</p></div>
-                    <span className="area-total">{String(areaImages.length).padStart(2, "0")} <small>VIEWS</small></span>
-                  </div>
-                </button>
+                </article>
               );
             })}
           </div>
@@ -810,6 +878,34 @@ function App() {
                     </>
                   )}
                 </form>
+                <section className="admin-form admin-section">
+                  <div className="admin-section-heading"><h3>Default panoramas</h3><span>03</span></div>
+                  <p className="form-note">Choose what opens when a visitor clicks an area. Leave it on the list to show all panoramas first.</p>
+                  {areas.map((area) => {
+                    const areaImages = panoramas.filter(
+                      (panorama) => panorama.area_id === area.id,
+                    );
+                    return (
+                      <label key={area.id}>
+                        {area.name}
+                        <select
+                          value={area.default_panorama_id ?? ""}
+                          onChange={(event) =>
+                            void setAreaDefaultPanorama(area.id, event.target.value)
+                          }
+                          disabled={working || areaImages.length === 0}
+                        >
+                          <option value="">Show panorama list</option>
+                          {areaImages.map((panorama) => (
+                            <option value={panorama.id} key={panorama.id}>
+                              {panorama.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </section>
               </div>
             )}
           </section>
@@ -818,6 +914,7 @@ function App() {
       <footer className="site-footer">
         <a className="brand footer-brand" href="#home"><span className="brand-mark"><Compass size={18} /></span><span>INVENIO <b>MAPS</b></span></a>
         <span>Grounded in place. Open to explore.</span>
+        <span>v{packageInfo.version}</span>
         <span>© {new Date().getFullYear()} Invenio Maps</span>
       </footer>
     </main>

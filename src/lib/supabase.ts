@@ -13,6 +13,7 @@ export type Area = {
   id: string;
   name: string;
   description: string;
+  default_panorama_id: string | null;
   created_at: string;
 };
 

@@ -33,6 +33,9 @@ export default function PanoramaViewer({
   const pointerRef = useRef({ active: false, x: 0, y: 0 });
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState("");
+  const [fallbackImageUrl, setFallbackImageUrl] = useState(() =>
+    panoramaUrl(panorama.image_path),
+  );
 
   useEffect(() => {
     const host = hostRef.current;
@@ -54,6 +57,7 @@ export default function PanoramaViewer({
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.classList.add("viewer-canvas-hidden");
     host.appendChild(renderer.domElement);
 
     const geometry = new THREE.SphereGeometry(500, 72, 48);
@@ -84,6 +88,10 @@ export default function PanoramaViewer({
         material.color.set(0xffffff);
         material.map = previewTexture;
         material.needsUpdate = true;
+        setFallbackImageUrl(
+          panoramaUrl(panoramaPreviewPath(panorama.image_path)),
+        );
+        renderer.domElement.classList.remove("viewer-canvas-hidden");
         setImageLoaded(true);
       },
       undefined,
@@ -104,6 +112,8 @@ export default function PanoramaViewer({
         material.color.set(0xffffff);
         material.map = texture;
         material.needsUpdate = true;
+        setFallbackImageUrl(panoramaUrl(panorama.image_path));
+        renderer.domElement.classList.remove("viewer-canvas-hidden");
         previewTexture?.dispose();
         previewTexture = null;
         setImageLoaded(true);
@@ -210,6 +220,13 @@ export default function PanoramaViewer({
         camera.updateProjectionMatrix();
       }}
     >
+      <img
+        className="viewer-fallback"
+        src={fallbackImageUrl}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+      />
       {!imageLoaded && !imageError && <div className="viewer-status">Loading panorama…</div>}
       {imageError && <div className="viewer-status viewer-status-error">{imageError}</div>}
       {notice && <div className="viewer-notice" role="status">{notice}</div>}

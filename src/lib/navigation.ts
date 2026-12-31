@@ -1,4 +1,4 @@
-import type { Panorama } from "./supabase";
+import type { Area, Panorama } from "./supabase";
 
 const EARTH_RADIUS_METERS = 6_371_000;
 
@@ -8,6 +8,19 @@ export function normalizeHeading(degrees: number): number {
 
 export function angleDifference(a: number, b: number): number {
   return ((a - b + 540) % 360) - 180;
+}
+
+export function findDefaultPanorama(
+  area: Pick<Area, "id" | "default_panorama_id">,
+  panoramas: Panorama[],
+): Panorama | null {
+  return (
+    panoramas.find(
+      (panorama) =>
+        panorama.id === area.default_panorama_id &&
+        panorama.area_id === area.id,
+    ) ?? null
+  );
 }
 
 export function bearingBetween(

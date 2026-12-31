@@ -28,6 +28,25 @@ create table if not exists public.panoramas (
   constraint panoramas_camera_pitch_range check (camera_pitch_degrees is null or camera_pitch_degrees between -90 and 90)
 );
 
+alter table public.areas
+  add column if not exists default_panorama_id uuid;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'areas_default_panorama_id_fkey'
+      and conrelid = 'public.areas'::regclass
+  ) then
+    alter table public.areas
+      add constraint areas_default_panorama_id_fkey
+      foreign key (default_panorama_id)
+      references public.panoramas (id)
+      on delete set null;
+  end if;
+end $$;
+
 alter table public.panoramas
   add column if not exists camera_pitch_degrees double precision;
 

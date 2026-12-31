@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { angleDifference, findNextPanorama } from "./navigation";
+import {
+  angleDifference,
+  findDefaultPanorama,
+  findNextPanorama,
+} from "./navigation";
 import type { Panorama } from "./supabase";
 
 function panorama(
@@ -52,5 +56,29 @@ describe("findNextPanorama", () => {
 
     expect(findNextPanorama(origin, [noLocation, east], 90, "forward")?.id).toBe("east");
     expect(findNextPanorama(noLocation, [origin, east], 90, "forward")).toBeNull();
+  });
+});
+
+describe("findDefaultPanorama", () => {
+  it("returns the configured default only when it belongs to the area", () => {
+    const selectedArea = { id: "area", default_panorama_id: "default" };
+    const defaultPanorama = panorama("default", 0, 0);
+    const otherAreaPanorama = {
+      ...panorama("other-default", 0, 0),
+      area_id: "other-area",
+    };
+
+    expect(
+      findDefaultPanorama(selectedArea, [
+        defaultPanorama,
+        otherAreaPanorama,
+      ]),
+    ).toBe(defaultPanorama);
+    expect(
+      findDefaultPanorama(
+        { ...selectedArea, default_panorama_id: "other-default" },
+        [otherAreaPanorama],
+      ),
+    ).toBeNull();
   });
 });
