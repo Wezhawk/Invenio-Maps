@@ -151,15 +151,21 @@ function App() {
         if (cancelled) return;
         try {
           const previewPath = panoramaPreviewPath(panorama.image_path);
-          const previewUrl = panoramaUrl(previewPath);
-          const previewCheck = await fetch(previewUrl, {
-            method: "HEAD",
-            cache: "no-store",
-          });
-          if (!previewCheck.ok && previewCheck.status !== 404) {
-            throw new Error(`Preview check failed with HTTP ${previewCheck.status}.`);
+          const previewPathParts = previewPath.split("/");
+          const previewName = previewPathParts.pop();
+          if (!previewName) throw new Error("Preview path has no filename.");
+          const previewFolder = previewPathParts.join("/");
+          const { data: existingPreviews, error: previewCheckError } =
+            await client.storage.from("panoramas").list(
+              previewFolder || undefined,
+              { limit: 100, search: previewName },
+            );
+          if (previewCheckError) {
+            throw new Error(`Preview check failed: ${previewCheckError.message}`);
           }
-          const needsPreview = previewCheck.status === 404;
+          const needsPreview = !existingPreviews.some(
+            (file) => file.name === previewName,
+          );
           const needsPitch = panorama.camera_pitch_degrees == null;
           let imageBlob: Blob | null = null;
           if (needsPreview || needsPitch) {
