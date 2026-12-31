@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { angleDifference, normalizeHeading } from "../lib/navigation";
+import { panoramaPreviewPath } from "../lib/panoramaPreview";
 import type { Panorama } from "../lib/supabase";
 import { panoramaUrl } from "../lib/supabase";
 
 type Props = {
   panorama: Panorama;
+  viewHeading: number;
   onExit: () => void;
   onMove: (direction: "forward" | "back" | "left" | "right") => void;
   onViewHeading: (heading: number) => void;
@@ -13,6 +16,7 @@ type Props = {
 
 export default function PanoramaViewer({
   panorama,
+  viewHeading,
   onExit,
   onMove,
   onViewHeading,
@@ -22,6 +26,8 @@ export default function PanoramaViewer({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const yawRef = useRef(0);
   const pitchRef = useRef(0);
+  const viewHeadingRef = useRef(viewHeading);
+  viewHeadingRef.current = viewHeading;
   const pointerRef = useRef({ active: false, x: 0, y: 0 });
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState("");
@@ -31,11 +37,12 @@ export default function PanoramaViewer({
     if (!host) return;
 
     host.focus();
-    yawRef.current = 0;
-    pitchRef.current = 0;
+    yawRef.current = angleDifference(
+      viewHeadingRef.current,
+      panorama.heading_degrees,
+    );
     setImageLoaded(false);
     setImageError("");
-    onViewHeading(panorama.heading_degrees);
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 1100);
@@ -48,14 +55,36 @@ export default function PanoramaViewer({
     host.appendChild(renderer.domElement);
 
     const geometry = new THREE.SphereGeometry(500, 72, 48);
-    const material = new THREE.MeshBasicMaterial({ side: THREE.BackSide });
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x101714,
+      side: THREE.BackSide,
+    });
     const sphere = new THREE.Mesh(geometry, material);
     scene.add(sphere);
 
     let disposed = false;
     let animationFrame = 0;
     let texture: THREE.Texture | null = null;
+    let previewTexture: THREE.Texture | null = null;
+    let fullImageLoaded = false;
     const textureLoader = new THREE.TextureLoader();
+    textureLoader.load(
+      panoramaUrl(panoramaPreviewPath(panorama.image_path)),
+      (loadedTexture) => {
+        if (disposed || fullImageLoaded) {
+          loadedTexture.dispose();
+          return;
+        }
+        previewTexture = loadedTexture;
+        previewTexture.colorSpace = THREE.SRGBColorSpace;
+        material.color.set(0xffffff);
+        material.map = previewTexture;
+        material.needsUpdate = true;
+        setImageLoaded(true);
+      },
+      undefined,
+      () => {},
+    );
     textureLoader.load(
       panoramaUrl(panorama.image_path),
       (loadedTexture) => {
@@ -63,10 +92,14 @@ export default function PanoramaViewer({
           loadedTexture.dispose();
           return;
         }
+        fullImageLoaded = true;
         texture = loadedTexture;
         texture.colorSpace = THREE.SRGBColorSpace;
+        material.color.set(0xffffff);
         material.map = texture;
         material.needsUpdate = true;
+        previewTexture?.dispose();
+        previewTexture = null;
         setImageLoaded(true);
       },
       undefined,
@@ -101,16 +134,17 @@ export default function PanoramaViewer({
       window.cancelAnimationFrame(animationFrame);
       resizeObserver.disconnect();
       texture?.dispose();
+      previewTexture?.dispose();
       geometry.dispose();
       material.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       cameraRef.current = null;
     };
-  }, [onViewHeading, panorama.heading_degrees, panorama.id, panorama.image_path]);
+  }, [panorama.heading_degrees, panorama.id, panorama.image_path]);
 
   const updateHeading = () => {
-    onViewHeading(panorama.heading_degrees + yawRef.current);
+    onViewHeading(normalizeHeading(panorama.heading_degrees + yawRef.current));
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -125,8 +159,8 @@ export default function PanoramaViewer({
     const dy = event.clientY - pointerRef.current.y;
     pointerRef.current.x = event.clientX;
     pointerRef.current.y = event.clientY;
-    yawRef.current -= dx * 0.18;
-    pitchRef.current = Math.max(-65, Math.min(65, pitchRef.current + dy * 0.14));
+    yawRef.current += dx * 0.18;
+    pitchRef.current = Math.max(-89, Math.min(89, pitchRef.current + dy * 0.14));
     updateHeading();
   };
 
@@ -180,7 +214,7 @@ export default function PanoramaViewer({
           <span className="eyebrow">INVENIO MAPS</span>
           <strong>{panorama.title}</strong>
         </div>
-        <span className="viewer-hint">Drag to look around · Scroll to zoom</span>
+        <span className="viewer-hint">Drag to pull · Scroll to zoom</span>
       </div>
       <div className="viewer-controls" aria-label="Move to a nearby panorama">
         <button

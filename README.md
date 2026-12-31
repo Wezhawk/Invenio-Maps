@@ -30,7 +30,7 @@ Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env`, then run:
 npm run dev
 ```
 
-Open the printed local URL. Sign in through **Admin sign in**, create an Area, then select one or more JPEG or PNG panoramas to upload to it. The uploader reads GPS coordinates and DJI `GimbalYawDegree` / `FlightYawDegree` metadata for each image when present; review or enter values individually before uploading. Images should be equirectangular panorama spheres. The included `Panoramas` folder contains sample DJI JPEGs that can be selected in the upload dialog.
+Open the printed local URL. Sign in through **Admin sign in**, create an Area, then select one or more JPEG or PNG panoramas to upload to it. The uploader reads GPS coordinates and DJI `GimbalYawDegree` / `FlightYawDegree` metadata for each image when present; review or enter values individually before uploading. Images should be equirectangular panorama spheres. The included `Panoramas` folder contains sample DJI JPEGs that can be selected in the upload dialog. When an authorized admin signs in, the app automatically creates low-resolution previews for existing panoramas that do not have one.
 
 ## GitHub Pages deployment
 
@@ -45,6 +45,6 @@ The app uses relative asset paths and does not require a custom domain. The publ
 
 ## Navigation
 
-Use the arrow keys or on-screen arrow buttons to choose the nearest panorama in the requested direction relative to the current view. Drag (or swipe) to look around; scroll or pinch to zoom. A panorama’s facing heading comes from its embedded DJI gimbal yaw when available, with flight yaw as a fallback. Candidate locations are selected using their GPS bearing and distance within the current Area.
+Use the arrow keys or on-screen arrow buttons to choose the nearest panorama in the requested direction relative to the current view. Drag (or swipe) to pull the panorama around; dragging right turns the view left. Scroll or pinch to zoom. The viewer keeps the same direction and tilt when moving between panoramas, and supports looking down to the nadir. A panorama’s facing heading comes from its embedded DJI gimbal yaw when available, with flight yaw as a fallback. Candidate locations are selected using their GPS bearing and distance within the current Area.
 
 Run `npm test` for navigation tests and `npm run build` for a production build.

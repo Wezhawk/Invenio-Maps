@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findNextPanorama } from "./navigation";
+import { angleDifference, findNextPanorama } from "./navigation";
 import type { Panorama } from "./supabase";
 
 function panorama(
@@ -23,6 +23,11 @@ function panorama(
 
 describe("findNextPanorama", () => {
   const origin = panorama("origin", 0, 0);
+
+  it("preserves the shortest heading offset across north", () => {
+    expect(angleDifference(5, 350)).toBe(15);
+    expect(angleDifference(350, 5)).toBe(-15);
+  });
 
   it("chooses the nearby candidate in the requested view direction", () => {
     const east = panorama("east", 0, 0.001);

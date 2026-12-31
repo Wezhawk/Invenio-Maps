@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -14,6 +14,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { findNextPanorama, normalizeHeading } from "./lib/navigation";
 import { readPanoramaMetadata } from "./lib/metadata";
+import { createPanoramaPreview, panoramaPreviewPath } from "./lib/panoramaPreview";
 import {
   isSupabaseConfigured,
   panoramaUrl,
@@ -64,6 +65,9 @@ function App() {
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [previewBackfillStatus, setPreviewBackfillStatus] = useState("");
+  const previewBackfillSession = useRef<string | null>(null);
+  const sessionUserId = session?.user.id;
 
   const loadContent = useCallback(async () => {
     if (!supabase) {
@@ -104,6 +108,110 @@ function App() {
     return () => data.subscription.unsubscribe();
   }, [loadContent]);
 
+  useEffect(() => {
+    const client = supabase;
+    if (!sessionUserId) {
+      previewBackfillSession.current = null;
+      return;
+    }
+    if (
+      !client ||
+      loading ||
+      panoramas.length === 0 ||
+      previewBackfillSession.current === sessionUserId
+    ) {
+      return;
+    }
+
+    previewBackfillSession.current = sessionUserId;
+    let cancelled = false;
+    const backfillPreviews = async () => {
+      const { data: isAdmin, error: authorizationError } =
+        await client.rpc("is_admin");
+      if (cancelled) return;
+      if (authorizationError) {
+        setError(`Could not check admin access for panorama previews: ${authorizationError.message}`);
+        return;
+      }
+      if (isAdmin !== true) return;
+
+      setPreviewBackfillStatus("Checking previews for existing panoramas…");
+      let completed = 0;
+      let created = 0;
+      const failures: string[] = [];
+
+      for (const panorama of panoramas) {
+        if (cancelled) return;
+        try {
+          const previewPath = panoramaPreviewPath(panorama.image_path);
+          const previewUrl = panoramaUrl(previewPath);
+          const previewCheck = await fetch(previewUrl, {
+            method: "HEAD",
+            cache: "no-store",
+          });
+          if (!previewCheck.ok) {
+            if (previewCheck.status !== 404) {
+              throw new Error(`Preview check failed with HTTP ${previewCheck.status}.`);
+            }
+            if (cancelled) return;
+
+            const imageResponse = await fetch(panoramaUrl(panorama.image_path));
+            if (!imageResponse.ok) {
+              throw new Error(`Image download failed with HTTP ${imageResponse.status}.`);
+            }
+            const preview = await createPanoramaPreview(await imageResponse.blob());
+            if (cancelled) return;
+            const { error: uploadError } = await client.storage
+              .from("panoramas")
+              .upload(previewPath, preview, {
+                cacheControl: "3600",
+                contentType: "image/jpeg",
+                upsert: false,
+              });
+            if (uploadError) throw uploadError;
+            created += 1;
+          }
+          completed += 1;
+        } catch (backfillError) {
+          const detail =
+            backfillError instanceof Error
+              ? backfillError.message
+              : String(backfillError);
+          failures.push(`${panorama.title}: ${detail}`);
+          completed += 1;
+        }
+
+        if (completed % 5 === 0 || completed === panoramas.length) {
+          setPreviewBackfillStatus(
+            `Checking panorama previews (${completed}/${panoramas.length})…`,
+          );
+        }
+      }
+
+      if (cancelled) return;
+      if (failures.length) {
+        const detail = failures.slice(0, 3).join(" ");
+        const remaining =
+          failures.length > 3 ? ` And ${failures.length - 3} more failed.` : "";
+        setPreviewBackfillStatus("");
+        setError(
+          `Generated ${created} previews; ${failures.length} could not be processed. ${detail}${remaining}`,
+        );
+      } else {
+        setPreviewBackfillStatus(
+          created
+            ? `Generated previews for ${created} existing panoramas.`
+            : "",
+        );
+      }
+    };
+
+    void backfillPreviews();
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, sessionUserId]);
+
   const visibleAreas = useMemo(
     () => areas.filter((area) => panoramas.some((pano) => pano.area_id === area.id)),
     [areas, panoramas],
@@ -117,6 +225,7 @@ function App() {
   const clearAlerts = () => {
     setError("");
     setMessage("");
+    setPreviewBackfillStatus("");
   };
 
   const signIn = async (event: React.FormEvent) => {
@@ -238,6 +347,7 @@ function App() {
     clearAlerts();
     setWorking(true);
     const failures: string[] = [];
+    const warnings: string[] = [];
     const failedUploadIds: string[] = [];
     let uploadedCount = 0;
     for (const upload of pendingUploads) {
@@ -248,17 +358,53 @@ function App() {
       const altitude = metadata.altitude.trim() === "" ? null : Number(metadata.altitude);
       const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
       const imagePath = `${uploadArea}/${crypto.randomUUID()}.${extension}`;
-      const { error: storageError } = await supabase.storage
-        .from("panoramas")
-        .upload(imagePath, file, {
+      const previewPath = panoramaPreviewPath(imagePath);
+      let previewBlob: Blob | null = null;
+      try {
+        previewBlob = await createPanoramaPreview(file);
+      } catch (previewError) {
+        const detail =
+          previewError instanceof Error ? previewError.message : String(previewError);
+        warnings.push(`${file.name}: preview could not be generated (${detail}).`);
+      }
+
+      const [imageResult, previewResult] = await Promise.all([
+        supabase.storage.from("panoramas").upload(imagePath, file, {
           cacheControl: "3600",
           contentType: file.type || "image/jpeg",
           upsert: false,
-        });
+        }),
+        previewBlob
+          ? supabase.storage.from("panoramas").upload(previewPath, previewBlob, {
+              cacheControl: "3600",
+              contentType: "image/jpeg",
+              upsert: false,
+            })
+          : Promise.resolve({ error: null }),
+      ]);
+      const { error: storageError } = imageResult;
       if (storageError) {
         failedUploadIds.push(upload.id);
-        failures.push(`${file.name}: ${storageError.message}`);
+        const cleanupError =
+          previewBlob && !previewResult.error
+            ? (
+                await supabase.storage
+                  .from("panoramas")
+                  .remove([previewPath])
+              ).error
+            : null;
+        failures.push(
+          cleanupError
+            ? `${file.name}: image upload failed (${storageError.message}); preview cleanup failed (${cleanupError.message}).`
+            : `${file.name}: ${storageError.message}`,
+        );
         continue;
+      }
+
+      const uploadedPaths = [imagePath];
+      if (previewBlob && !previewResult.error) uploadedPaths.push(previewPath);
+      else if (previewResult.error) {
+        warnings.push(`${file.name}: preview upload failed (${previewResult.error.message}).`);
       }
 
       const { error: recordError } = await supabase.from("panoramas").insert({
@@ -274,7 +420,7 @@ function App() {
         failedUploadIds.push(upload.id);
         const { error: cleanupError } = await supabase.storage
           .from("panoramas")
-          .remove([imagePath]);
+          .remove(uploadedPaths);
         failures.push(
           cleanupError
             ? `${file.name}: metadata save failed (${recordError.message}); uploaded image cleanup failed (${cleanupError.message}).`
@@ -289,11 +435,10 @@ function App() {
     setPendingUploads((current) =>
       current.filter((upload) => failedUploadIds.includes(upload.id)),
     );
-    setMessage(
-      failures.length
-        ? `${uploadedCount} of ${pendingUploads.length} panoramas uploaded. ${failures.join(" ")}`
-        : `${uploadedCount} panoramas uploaded.`,
-    );
+    const summary = failures.length
+      ? `${uploadedCount} of ${pendingUploads.length} panoramas uploaded. ${failures.join(" ")}`
+      : `${uploadedCount} panoramas uploaded.`;
+    setMessage([summary, ...warnings].join(" "));
     try {
       await loadContent();
     } catch (loadError) {
@@ -321,7 +466,7 @@ function App() {
     setWorking(true);
     const { error: storageError } = await supabase.storage
       .from("panoramas")
-      .remove([panorama.image_path]);
+      .remove([panorama.image_path, panoramaPreviewPath(panorama.image_path)]);
     if (storageError) {
       setWorking(false);
       setError(storageError.message);
@@ -353,7 +498,6 @@ function App() {
       return;
     }
     setActivePanorama(next);
-    setViewHeading(next.heading_degrees);
     clearAlerts();
   };
 
@@ -362,10 +506,11 @@ function App() {
       <Suspense fallback={<div className="viewer-loading">Opening panorama…</div>}>
         <PanoramaViewer
           panorama={activePanorama}
+          viewHeading={viewHeading}
           onExit={() => setActivePanorama(null)}
           onMove={move}
           onViewHeading={setViewHeading}
-          notice={message}
+          notice={previewBackfillStatus || message}
         />
       </Suspense>
     );
@@ -423,9 +568,9 @@ function App() {
         <div className="hero-index"><span>01</span> / EXPLORE</div>
       </section>
 
-      {(error || message) && (
+      {(error || previewBackfillStatus || message) && (
         <div className={`alert ${error ? "alert-error" : "alert-success"}`} role="status">
-          {error || message}
+          {error || previewBackfillStatus || message}
           <button aria-label="Dismiss message" onClick={clearAlerts}><X size={15} /></button>
         </div>
       )}
