@@ -72,12 +72,42 @@ export default function PanoramaViewer({
     let animationFrame = 0;
     let texture: THREE.Texture | null = null;
     let previewTexture: THREE.Texture | null = null;
-    let fullImageLoaded = false;
+    let fullImageStarted = false;
     const textureLoader = new THREE.TextureLoader();
+    const loadFullImage = () => {
+      if (disposed || fullImageStarted) return;
+      fullImageStarted = true;
+      textureLoader.load(
+        panoramaUrl(panorama.image_path),
+        (loadedTexture) => {
+          if (disposed) {
+            loadedTexture.dispose();
+            return;
+          }
+          texture = loadedTexture;
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.repeat.x = -1;
+          texture.offset.x = 1;
+          material.color.set(0xffffff);
+          material.map = texture;
+          material.needsUpdate = true;
+          setFallbackImageUrl(panoramaUrl(panorama.image_path));
+          renderer.domElement.classList.remove("viewer-canvas-hidden");
+          previewTexture?.dispose();
+          previewTexture = null;
+          setImageLoaded(true);
+        },
+        undefined,
+        (error) => {
+          console.error("Could not load panorama image.", error);
+          setImageError("This panorama could not be loaded. Check the image storage connection and try again.");
+        },
+      );
+    };
     textureLoader.load(
       panoramaUrl(panoramaPreviewPath(panorama.image_path)),
       (loadedTexture) => {
-        if (disposed || fullImageLoaded) {
+        if (disposed) {
           loadedTexture.dispose();
           return;
         }
@@ -93,36 +123,10 @@ export default function PanoramaViewer({
         );
         renderer.domElement.classList.remove("viewer-canvas-hidden");
         setImageLoaded(true);
+        loadFullImage();
       },
       undefined,
-      () => {},
-    );
-    textureLoader.load(
-      panoramaUrl(panorama.image_path),
-      (loadedTexture) => {
-        if (disposed) {
-          loadedTexture.dispose();
-          return;
-        }
-        fullImageLoaded = true;
-        texture = loadedTexture;
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.repeat.x = -1;
-        texture.offset.x = 1;
-        material.color.set(0xffffff);
-        material.map = texture;
-        material.needsUpdate = true;
-        setFallbackImageUrl(panoramaUrl(panorama.image_path));
-        renderer.domElement.classList.remove("viewer-canvas-hidden");
-        previewTexture?.dispose();
-        previewTexture = null;
-        setImageLoaded(true);
-      },
-      undefined,
-      (error) => {
-        console.error("Could not load panorama image.", error);
-        setImageError("This panorama could not be loaded. Check the image storage connection and try again.");
-      },
+      loadFullImage,
     );
 
     const resize = () => {

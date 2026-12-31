@@ -17,6 +17,7 @@ import {
   findNextPanorama,
   normalizeHeading,
 } from "./lib/navigation";
+import { errorMessage } from "./lib/errors";
 import { readPanoramaMetadata } from "./lib/metadata";
 import { createPanoramaPreview, panoramaPreviewPath } from "./lib/panoramaPreview";
 import {
@@ -200,8 +201,7 @@ function App() {
                   : current,
               );
             } catch (pitchError) {
-              const detail =
-                pitchError instanceof Error ? pitchError.message : String(pitchError);
+              const detail = errorMessage(pitchError);
               failures.push(`${panorama.title}: could not save pitch metadata (${detail}).`);
             }
           }
@@ -220,19 +220,13 @@ function App() {
               if (uploadError) throw uploadError;
               created += 1;
             } catch (previewError) {
-              const detail =
-                previewError instanceof Error
-                  ? previewError.message
-                  : String(previewError);
+              const detail = errorMessage(previewError);
               failures.push(`${panorama.title}: preview creation failed (${detail}).`);
             }
           }
           completed += 1;
         } catch (backfillError) {
-          const detail =
-            backfillError instanceof Error
-              ? backfillError.message
-              : String(backfillError);
+          const detail = errorMessage(backfillError);
           failures.push(`${panorama.title}: ${detail}`);
           completed += 1;
         }
@@ -460,8 +454,7 @@ function App() {
       try {
         previewBlob = await createPanoramaPreview(file);
       } catch (previewError) {
-        const detail =
-          previewError instanceof Error ? previewError.message : String(previewError);
+        const detail = errorMessage(previewError);
         warnings.push(`${file.name}: preview could not be generated (${detail}).`);
       }
 
@@ -590,9 +583,20 @@ function App() {
 
   const move = (direction: "forward" | "back" | "left" | "right") => {
     if (!activePanorama) return;
-    const next = findNextPanorama(activePanorama, areaPanoramas, viewHeading, direction);
+    const activeAreaPanoramas = panoramas.filter(
+      (panorama) => panorama.area_id === activePanorama.area_id,
+    );
+    const next = findNextPanorama(
+      activePanorama,
+      activeAreaPanoramas,
+      viewHeading,
+      direction,
+    );
     if (!next) {
-      setMessage(`No panorama in that direction in ${shownArea?.name ?? "this area"}.`);
+      const areaName =
+        areas.find((area) => area.id === activePanorama.area_id)?.name ??
+        "this area";
+      setMessage(`No panorama in that direction in ${areaName}.`);
       return;
     }
     setActivePanorama(next);
