@@ -1,0 +1,18 @@
+{
+  "name": "Invenio Maps",
+  "short_name": "Invenio Maps",
+  "description": "Explore places through connected aerial panoramas.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111a17",
+  "theme_color": "#111a17",
+  "icons": [
+    {
+      "src": "./invenio-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

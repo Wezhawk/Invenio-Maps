@@ -68,6 +68,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   cursor: pointer;
 }
 .header-link:hover, .text-button:hover, .quiet-button:hover { color: #577839; }
+.offline-button { padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; white-space: nowrap; }
+.offline-button:hover:not(:disabled) { background: #ecf1e7; }
+.offline-button:disabled { opacity: .6; cursor: wait; }
+.offline-spinner { animation: spin .8s linear infinite; }
 
 .hero {
   min-height: 506px;
@@ -396,6 +400,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 @media (max-width: 400px) {
+  .header-actions { gap: 10px; }
+  .offline-button { padding: 8px; }
+  .offline-button span { display: none; }
   .panorama-grid { grid-template-columns: 1fr; }
   .panorama-image { height: 56vw; }
   .viewer-footer { flex-direction: column; gap: 5px; }

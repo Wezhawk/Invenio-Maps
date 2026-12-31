@@ -3,7 +3,10 @@ import {
   ArrowDownRight,
   ArrowRight,
   Compass,
+  Check,
+  Download,
   ImagePlus,
+  LoaderCircle,
   LogIn,
   LogOut,
   MapPin,
@@ -18,6 +21,12 @@ import {
   normalizeHeading,
 } from "./lib/navigation";
 import { errorMessage } from "./lib/errors";
+import {
+  hasOfflinePanoramas,
+  loadOfflineContent,
+  saveAppForOffline,
+  saveOfflineContent,
+} from "./lib/offline";
 import { readPanoramaMetadata } from "./lib/metadata";
 import { createPanoramaPreview, panoramaPreviewPath } from "./lib/panoramaPreview";
 import {
@@ -74,6 +83,9 @@ function App() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [previewBackfillStatus, setPreviewBackfillStatus] = useState("");
+  const [savingOffline, setSavingOffline] = useState(false);
+  const [offlineProgress, setOfflineProgress] = useState({ completed: 0, total: 0 });
+  const [offlineSaved, setOfflineSaved] = useState(false);
   const previewBackfillSession = useRef<string | null>(null);
   const preloadedPreviewUrls = useRef(new Set<string>());
   const sessionUserId = session?.user.id;
@@ -84,15 +96,54 @@ function App() {
       return;
     }
     setError("");
-    const [areaResult, panoramaResult] = await Promise.all([
-      supabase.from("areas").select("*").order("created_at", { ascending: false }),
-      supabase.from("panoramas").select("*").order("created_at", { ascending: false }),
-    ]);
-    if (areaResult.error) throw areaResult.error;
-    if (panoramaResult.error) throw panoramaResult.error;
-    setAreas((areaResult.data ?? []) as Area[]);
-    setPanoramas((panoramaResult.data ?? []) as Panorama[]);
+    if (!navigator.onLine) {
+      const offlineContent = await loadOfflineContent();
+      if (!offlineContent) {
+        throw new Error("No saved area list is available. Reconnect and choose Save offline first.");
+      }
+      setAreas(offlineContent.areas);
+      setPanoramas(offlineContent.panoramas);
+      setMessage("Showing saved offline content.");
+      setLoading(false);
+      return;
+    }
+
+    let loadedAreas: Area[];
+    let loadedPanoramas: Panorama[];
+    try {
+      const [areaResult, panoramaResult] = await Promise.all([
+        supabase.from("areas").select("*").order("created_at", { ascending: false }),
+        supabase.from("panoramas").select("*").order("created_at", { ascending: false }),
+      ]);
+      if (areaResult.error) throw areaResult.error;
+      if (panoramaResult.error) throw panoramaResult.error;
+      loadedAreas = (areaResult.data ?? []) as Area[];
+      loadedPanoramas = (panoramaResult.data ?? []) as Panorama[];
+    } catch (loadError) {
+      let offlineContent;
+      try {
+        offlineContent = await loadOfflineContent();
+      } catch (offlineError) {
+        throw new Error(
+          `${errorMessage(loadError)} Offline data could not be read: ${errorMessage(offlineError)}`,
+        );
+      }
+      if (!offlineContent) throw loadError;
+      setAreas(offlineContent.areas);
+      setPanoramas(offlineContent.panoramas);
+      setMessage("Showing saved offline content; the latest areas could not be loaded.");
+      setLoading(false);
+      return;
+    }
+
+    setAreas(loadedAreas);
+    setPanoramas(loadedPanoramas);
     setLoading(false);
+    try {
+      await saveOfflineContent({ areas: loadedAreas, panoramas: loadedPanoramas });
+    } catch (offlineError) {
+      setMessage(`Content loaded, but offline area data could not be saved: ${errorMessage(offlineError)}`);
+    }
   }, []);
 
   useEffect(() => {
@@ -263,6 +314,15 @@ function App() {
     };
   }, [loading, sessionUserId]);
 
+  useEffect(() => {
+    if (loading || panoramas.length === 0) return;
+    void hasOfflinePanoramas(panoramas)
+      .then(setOfflineSaved)
+      .catch((offlineError: Error) => {
+        setError(`Could not check the saved offline copy: ${errorMessage(offlineError)}`);
+      });
+  }, [loading, panoramas]);
+
   const visibleAreas = useMemo(
     () => areas.filter((area) => panoramas.some((pano) => pano.area_id === area.id)),
     [areas, panoramas],
@@ -318,6 +378,29 @@ function App() {
     setError("");
     setMessage("");
     setPreviewBackfillStatus("");
+  };
+
+  const saveForOffline = async () => {
+    if (savingOffline || panoramas.length === 0) return;
+    clearAlerts();
+    setOfflineSaved(false);
+    setSavingOffline(true);
+    setOfflineProgress({ completed: 0, total: 0 });
+    try {
+      const persistentStorage = await saveAppForOffline(
+        areas,
+        panoramas,
+        setOfflineProgress,
+      );
+      setOfflineSaved(true);
+      setMessage(
+        `Saved the app and all ${panoramas.length} full-resolution panoramas for offline use.${persistentStorage ? " The browser marked this storage as persistent." : " The browser may clear saved data to free space."}`,
+      );
+    } catch (offlineError) {
+      setError(errorMessage(offlineError));
+    } finally {
+      setSavingOffline(false);
+    }
   };
 
   const signIn = async (event: React.FormEvent) => {
@@ -693,6 +776,25 @@ function App() {
           <span>INVENIO <b>MAPS</b></span>
         </a>
         <nav className="header-actions">
+          {isSupabaseConfigured && panoramas.length > 0 && (
+            <button
+              className="header-link offline-button"
+              onClick={() => void saveForOffline()}
+              disabled={savingOffline || loading || working}
+              title="Downloads the app and all full-resolution panoramas. Uses browser storage."
+              aria-label={savingOffline ? "Saving offline copy" : "Save app and panoramas for offline use"}
+              aria-busy={savingOffline}
+            >
+              {savingOffline ? <LoaderCircle className="offline-spinner" size={16} /> : offlineSaved ? <Check size={16} /> : <Download size={16} />}
+              <span>
+                {savingOffline
+                  ? `Saving ${offlineProgress.completed}/${offlineProgress.total}`
+                  : offlineSaved
+                    ? "Saved offline"
+                    : "Save offline"}
+              </span>
+            </button>
+          )}
           {session ? (
             <button className="header-link" onClick={() => setAdminOpen((open) => !open)}>
               <ShieldCheck size={16} /> Admin
@@ -729,9 +831,13 @@ function App() {
         <div className="hero-index"><span>01</span> / EXPLORE</div>
       </section>
 
-      {(error || previewBackfillStatus || message) && (
+      {(error || previewBackfillStatus || message || savingOffline) && (
         <div className={`alert ${error ? "alert-error" : "alert-success"}`} role="status">
-          {error || previewBackfillStatus || message}
+          {error ||
+            previewBackfillStatus ||
+            (savingOffline
+              ? `Saving offline copy (${offlineProgress.completed}/${offlineProgress.total})…`
+              : message)}
           <button aria-label="Dismiss message" onClick={clearAlerts}><X size={15} /></button>
         </div>
       )}

@@ -45,6 +45,10 @@ Open the printed local URL. Sign in through **Admin sign in**, create an Area, t
 
 The app uses relative asset paths and does not require a custom domain. The public Supabase URL and anon/publishable key are embedded in the static build by design; access control must remain in the SQL policies. Restrict Supabase Auth redirect URLs to your local dev URL and deployed Pages URL.
 
+## Offline use
+
+Open the site while connected and choose **Save offline** to store the app, its area and panorama list, and every full-resolution panorama in that browser. The button shows download progress; keep the page open until it reports that the copy is saved. Browser storage can be substantial and may be cleared by browser settings or storage pressure. After saving, the site and panoramas can be reopened without a connection. The app can be installed from the browser’s install option where supported. The mini-map’s OpenStreetMap road tiles still require an internet connection.
+
 ## Releases
 
 The version in `package.json` is the source of truth for the website footer and the GitHub version badge. Run `npm version patch` (or `minor` / `major`) to update it and create a matching `v` tag, then push with `git push --follow-tags`. The release workflow checks that the tag matches `package.json` and creates a GitHub Release with generated notes.
