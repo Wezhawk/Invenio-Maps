@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { angleDifference, normalizeHeading } from "../lib/navigation";
 import { panoramaPreviewPath } from "../lib/panoramaPreview";
 import type { Panorama } from "../lib/supabase";
 import { panoramaUrl } from "../lib/supabase";
 
+const PanoramaMiniMap = lazy(() => import("./PanoramaMiniMap"));
+
 type Props = {
   panorama: Panorama;
+  panoramas: Panorama[];
   viewHeading: number;
   onExit: () => void;
   onMove: (direction: "forward" | "back" | "left" | "right") => void;
@@ -21,6 +24,7 @@ export default function PanoramaViewer({
   onMove,
   onViewHeading,
   notice,
+  panoramas,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -169,7 +173,7 @@ export default function PanoramaViewer({
   };
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("button, .viewer-topbar, .viewer-footer")) return;
+    if ((event.target as HTMLElement).closest("button, .viewer-topbar, .viewer-footer, .viewer-minimap")) return;
     pointerRef.current = { active: true, x: event.clientX, y: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -218,12 +222,25 @@ export default function PanoramaViewer({
       onPointerCancel={stopPointer}
       onKeyDown={onKeyDown}
       onWheel={(event) => {
+        if ((event.target as HTMLElement).closest(".viewer-minimap")) return;
         const camera = cameraRef.current;
         if (!camera) return;
         camera.fov = Math.max(42, Math.min(92, camera.fov + event.deltaY * 0.025));
         camera.updateProjectionMatrix();
       }}
     >
+      <Suspense
+        fallback={
+          <div className="viewer-minimap viewer-minimap-empty">
+            Loading map…
+          </div>
+        }
+      >
+        <PanoramaMiniMap
+          panoramas={panoramas}
+          currentPanoramaId={panorama.id}
+        />
+      </Suspense>
       <img
         className="viewer-fallback"
         src={fallbackImageUrl}

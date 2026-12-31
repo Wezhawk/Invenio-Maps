@@ -272,14 +272,18 @@ function App() {
     () => panoramas.filter((pano) => pano.area_id === selectedArea),
     [panoramas, selectedArea],
   );
+  const activeAreaPanoramas = useMemo(
+    () =>
+      panoramas.filter(
+        (panorama) => panorama.area_id === activePanorama?.area_id,
+      ),
+    [panoramas, activePanorama?.area_id],
+  );
 
   useEffect(() => {
     if (!activePanorama) return;
 
     const timeout = window.setTimeout(() => {
-      const activeAreaPanoramas = panoramas.filter(
-        (panorama) => panorama.area_id === activePanorama.area_id,
-      );
       const directions = ["forward", "back", "left", "right"] as const;
       const candidates = new Map<string, Panorama>();
 
@@ -308,7 +312,7 @@ function App() {
     }, 200);
 
     return () => window.clearTimeout(timeout);
-  }, [activePanorama, panoramas, viewHeading]);
+  }, [activePanorama, activeAreaPanoramas, viewHeading]);
 
   const clearAlerts = () => {
     setError("");
@@ -621,9 +625,6 @@ function App() {
 
   const move = (direction: "forward" | "back" | "left" | "right") => {
     if (!activePanorama) return;
-    const activeAreaPanoramas = panoramas.filter(
-      (panorama) => panorama.area_id === activePanorama.area_id,
-    );
     const next = findNextPanorama(
       activePanorama,
       activeAreaPanoramas,
@@ -665,6 +666,7 @@ function App() {
       >
         <PanoramaViewer
           panorama={activePanorama}
+          panoramas={activeAreaPanoramas}
           viewHeading={viewHeading}
           onExit={() => setActivePanorama(null)}
           onMove={move}
