@@ -75,6 +75,7 @@ function App() {
   const [error, setError] = useState("");
   const [previewBackfillStatus, setPreviewBackfillStatus] = useState("");
   const previewBackfillSession = useRef<string | null>(null);
+  const preloadedPreviewUrls = useRef(new Set<string>());
   const sessionUserId = session?.user.id;
 
   const loadContent = useCallback(async () => {
@@ -271,6 +272,43 @@ function App() {
     () => panoramas.filter((pano) => pano.area_id === selectedArea),
     [panoramas, selectedArea],
   );
+
+  useEffect(() => {
+    if (!activePanorama) return;
+
+    const timeout = window.setTimeout(() => {
+      const activeAreaPanoramas = panoramas.filter(
+        (panorama) => panorama.area_id === activePanorama.area_id,
+      );
+      const directions = ["forward", "back", "left", "right"] as const;
+      const candidates = new Map<string, Panorama>();
+
+      for (const direction of directions) {
+        const next = findNextPanorama(
+          activePanorama,
+          activeAreaPanoramas,
+          viewHeading,
+          direction,
+        );
+        if (next) candidates.set(next.id, next);
+      }
+
+      for (const candidate of candidates.values()) {
+        const previewUrl = panoramaUrl(
+          panoramaPreviewPath(candidate.image_path),
+        );
+        if (preloadedPreviewUrls.current.has(previewUrl)) continue;
+        preloadedPreviewUrls.current.add(previewUrl);
+
+        const previewImage = new Image();
+        previewImage.decoding = "async";
+        previewImage.fetchPriority = "low";
+        previewImage.src = previewUrl;
+      }
+    }, 200);
+
+    return () => window.clearTimeout(timeout);
+  }, [activePanorama, panoramas, viewHeading]);
 
   const clearAlerts = () => {
     setError("");
