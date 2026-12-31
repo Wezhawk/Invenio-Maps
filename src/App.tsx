@@ -29,6 +29,7 @@ type DraftMetadata = {
   latitude: string;
   longitude: string;
   heading: string;
+  cameraPitch: string;
   altitude: string;
 };
 
@@ -44,6 +45,7 @@ const emptyMetadata: DraftMetadata = {
   latitude: "",
   longitude: "",
   heading: "0",
+  cameraPitch: "",
   altitude: "",
 };
 
@@ -149,27 +151,70 @@ function App() {
             method: "HEAD",
             cache: "no-store",
           });
-          if (!previewCheck.ok) {
-            if (previewCheck.status !== 404) {
-              throw new Error(`Preview check failed with HTTP ${previewCheck.status}.`);
-            }
-            if (cancelled) return;
-
+          if (!previewCheck.ok && previewCheck.status !== 404) {
+            throw new Error(`Preview check failed with HTTP ${previewCheck.status}.`);
+          }
+          const needsPreview = previewCheck.status === 404;
+          const needsPitch = panorama.camera_pitch_degrees == null;
+          let imageBlob: Blob | null = null;
+          if (needsPreview || needsPitch) {
             const imageResponse = await fetch(panoramaUrl(panorama.image_path));
             if (!imageResponse.ok) {
               throw new Error(`Image download failed with HTTP ${imageResponse.status}.`);
             }
-            const preview = await createPanoramaPreview(await imageResponse.blob());
+            imageBlob = await imageResponse.blob();
             if (cancelled) return;
-            const { error: uploadError } = await client.storage
-              .from("panoramas")
-              .upload(previewPath, preview, {
-                cacheControl: "3600",
-                contentType: "image/jpeg",
-                upsert: false,
-              });
-            if (uploadError) throw uploadError;
-            created += 1;
+          }
+
+          if (needsPitch && imageBlob) {
+            try {
+              const metadata = await readPanoramaMetadata(imageBlob);
+              if (cancelled) return;
+              const cameraPitch = metadata.cameraPitchDegrees ?? 0;
+              const { error: updateError } = await client
+                .from("panoramas")
+                .update({ camera_pitch_degrees: cameraPitch })
+                .eq("id", panorama.id);
+              if (updateError) throw updateError;
+              setPanoramas((current) =>
+                current.map((item) =>
+                  item.id === panorama.id
+                    ? { ...item, camera_pitch_degrees: cameraPitch }
+                    : item,
+                ),
+              );
+              setActivePanorama((current) =>
+                current?.id === panorama.id
+                  ? { ...current, camera_pitch_degrees: cameraPitch }
+                  : current,
+              );
+            } catch (pitchError) {
+              const detail =
+                pitchError instanceof Error ? pitchError.message : String(pitchError);
+              failures.push(`${panorama.title}: could not save pitch metadata (${detail}).`);
+            }
+          }
+
+          if (needsPreview && imageBlob) {
+            try {
+              const preview = await createPanoramaPreview(imageBlob);
+              if (cancelled) return;
+              const { error: uploadError } = await client.storage
+                .from("panoramas")
+                .upload(previewPath, preview, {
+                  cacheControl: "3600",
+                  contentType: "image/jpeg",
+                  upsert: false,
+                });
+              if (uploadError) throw uploadError;
+              created += 1;
+            } catch (previewError) {
+              const detail =
+                previewError instanceof Error
+                  ? previewError.message
+                  : String(previewError);
+              failures.push(`${panorama.title}: preview creation failed (${detail}).`);
+            }
           }
           completed += 1;
         } catch (backfillError) {
@@ -298,6 +343,7 @@ function App() {
                     latitude: metadata.latitude?.toString() ?? "",
                     longitude: metadata.longitude?.toString() ?? "",
                     heading: metadata.headingDegrees.toString(),
+                    cameraPitch: metadata.cameraPitchDegrees?.toString() ?? "",
                     altitude: metadata.altitudeMeters?.toString() ?? "",
                   },
                 }
@@ -327,6 +373,8 @@ function App() {
       const latitude = Number(metadata.latitude);
       const longitude = Number(metadata.longitude);
       const heading = Number(metadata.heading);
+      const cameraPitch =
+        metadata.cameraPitch.trim() === "" ? null : Number(metadata.cameraPitch);
       const altitude = metadata.altitude.trim() === "" ? null : Number(metadata.altitude);
       return (
         !Number.isFinite(latitude) ||
@@ -336,6 +384,8 @@ function App() {
         longitude < -180 ||
         longitude > 180 ||
         !Number.isFinite(heading) ||
+        (cameraPitch !== null &&
+          (!Number.isFinite(cameraPitch) || cameraPitch < -90 || cameraPitch > 90)) ||
         (altitude !== null && !Number.isFinite(altitude))
       );
     });
@@ -355,6 +405,8 @@ function App() {
       const latitude = Number(metadata.latitude);
       const longitude = Number(metadata.longitude);
       const heading = Number(metadata.heading);
+      const cameraPitch =
+        metadata.cameraPitch.trim() === "" ? null : Number(metadata.cameraPitch);
       const altitude = metadata.altitude.trim() === "" ? null : Number(metadata.altitude);
       const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
       const imagePath = `${uploadArea}/${crypto.randomUUID()}.${extension}`;
@@ -414,6 +466,7 @@ function App() {
         latitude,
         longitude,
         heading_degrees: normalizeHeading(heading),
+        camera_pitch_degrees: cameraPitch,
         altitude_m: altitude,
       });
       if (recordError) {
@@ -725,7 +778,7 @@ function App() {
                                 {upload.metadataError ||
                                   (upload.metadataLoading
                                     ? "Reading image metadata…"
-                                    : "Review or edit the extracted position and facing.")}
+                                    : "Review or edit the position, facing, and image-center pitch.")}
                               </span>
                             </p>
                             <button
@@ -748,6 +801,7 @@ function App() {
                           </div>
                           <div className="field-pair">
                             <label>Facing (° from north)<input type="number" step="any" value={upload.metadata.heading} onChange={(event) => updateUploadMetadata(upload.id, "heading", event.target.value)} disabled={working || upload.metadataLoading} required /></label>
+                            <label>Image-center pitch (°)<span className="optional">optional</span><input type="number" step="any" min="-90" max="90" value={upload.metadata.cameraPitch} onChange={(event) => updateUploadMetadata(upload.id, "cameraPitch", event.target.value)} disabled={working || upload.metadataLoading} /></label>
                             <label>Altitude (m) <span className="optional">optional</span><input type="number" step="any" value={upload.metadata.altitude} onChange={(event) => updateUploadMetadata(upload.id, "altitude", event.target.value)} disabled={working || upload.metadataLoading} /></label>
                           </div>
                         </div>

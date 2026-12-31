@@ -26,6 +26,8 @@ export default function PanoramaViewer({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const yawRef = useRef(0);
   const pitchRef = useRef(0);
+  const imagePitchRef = useRef(panorama.camera_pitch_degrees ?? 0);
+  imagePitchRef.current = panorama.camera_pitch_degrees ?? 0;
   const viewHeadingRef = useRef(viewHeading);
   viewHeadingRef.current = viewHeading;
   const pointerRef = useRef({ active: false, x: 0, y: 0 });
@@ -77,6 +79,8 @@ export default function PanoramaViewer({
         }
         previewTexture = loadedTexture;
         previewTexture.colorSpace = THREE.SRGBColorSpace;
+        previewTexture.repeat.x = -1;
+        previewTexture.offset.x = 1;
         material.color.set(0xffffff);
         material.map = previewTexture;
         material.needsUpdate = true;
@@ -95,6 +99,8 @@ export default function PanoramaViewer({
         fullImageLoaded = true;
         texture = loadedTexture;
         texture.colorSpace = THREE.SRGBColorSpace;
+        texture.repeat.x = -1;
+        texture.offset.x = 1;
         material.color.set(0xffffff);
         material.map = texture;
         material.needsUpdate = true;
@@ -123,8 +129,9 @@ export default function PanoramaViewer({
 
     const render = () => {
       animationFrame = window.requestAnimationFrame(render);
-      camera.rotation.y = -Math.PI / 2 + (yawRef.current * Math.PI) / 180;
-      camera.rotation.x = (pitchRef.current * Math.PI) / 180;
+      camera.rotation.y = -Math.PI / 2 - (yawRef.current * Math.PI) / 180;
+      camera.rotation.x =
+        ((pitchRef.current - imagePitchRef.current) * Math.PI) / 180;
       renderer.render(scene, camera);
     };
     render();
@@ -159,8 +166,8 @@ export default function PanoramaViewer({
     const dy = event.clientY - pointerRef.current.y;
     pointerRef.current.x = event.clientX;
     pointerRef.current.y = event.clientY;
-    yawRef.current += dx * 0.18;
-    pitchRef.current = Math.max(-89, Math.min(89, pitchRef.current + dy * 0.14));
+    yawRef.current -= dx * 0.18;
+    pitchRef.current = Math.max(-90, Math.min(90, pitchRef.current + dy * 0.14));
     updateHeading();
   };
 

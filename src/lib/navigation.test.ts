@@ -16,6 +16,7 @@ function panorama(
     latitude,
     longitude,
     heading_degrees: heading,
+    camera_pitch_degrees: null,
     altitude_m: null,
     created_at: "",
   };

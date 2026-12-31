@@ -20,11 +20,30 @@ create table if not exists public.panoramas (
   latitude double precision,
   longitude double precision,
   heading_degrees double precision not null default 0,
+  camera_pitch_degrees double precision,
   altitude_m double precision,
   created_at timestamptz not null default now(),
   constraint panoramas_latitude_range check (latitude is null or latitude between -90 and 90),
-  constraint panoramas_longitude_range check (longitude is null or longitude between -180 and 180)
+  constraint panoramas_longitude_range check (longitude is null or longitude between -180 and 180),
+  constraint panoramas_camera_pitch_range check (camera_pitch_degrees is null or camera_pitch_degrees between -90 and 90)
 );
+
+alter table public.panoramas
+  add column if not exists camera_pitch_degrees double precision;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'panoramas_camera_pitch_range'
+      and conrelid = 'public.panoramas'::regclass
+  ) then
+    alter table public.panoramas
+      add constraint panoramas_camera_pitch_range
+      check (camera_pitch_degrees is null or camera_pitch_degrees between -90 and 90);
+  end if;
+end $$;
 
 create index if not exists panoramas_area_id_idx on public.panoramas (area_id);
 

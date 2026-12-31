@@ -5,7 +5,7 @@ A static, GitHub Pages-ready panorama explorer. Visitors can browse public Areas
 ## Supabase setup
 
 1. Create a Supabase project.
-2. In **SQL Editor**, run [`supabase/schema.sql`](./supabase/schema.sql).
+2. In **SQL Editor**, run [`supabase/schema.sql`](./supabase/schema.sql). If you already have a project, rerun it to add the panorama pitch column.
 3. In **Authentication → Users**, create an account for each admin. Self-service sign-up is not enabled.
 4. Add each admin’s Auth user ID to the private allowlist. In SQL Editor, replace the UUID with the user’s ID from **Authentication → Users**:
 
@@ -45,6 +45,6 @@ The app uses relative asset paths and does not require a custom domain. The publ
 
 ## Navigation
 
-Use the arrow keys or on-screen arrow buttons to choose the nearest panorama in the requested direction relative to the current view. Drag (or swipe) to pull the panorama around; dragging right turns the view left. Scroll or pinch to zoom. The viewer keeps the same direction and tilt when moving between panoramas, and supports looking down to the nadir. A panorama’s facing heading comes from its embedded DJI gimbal yaw when available, with flight yaw as a fallback. Candidate locations are selected using their GPS bearing and distance within the current Area.
+Use the arrow keys or on-screen arrow buttons to choose the nearest panorama in the requested direction relative to the current view. Drag (or swipe) to pull the panorama around; dragging right turns the view left. Scroll or pinch to zoom. The viewer keeps the same direction and tilt when moving between panoramas. It aligns the panorama using Photo Sphere pose metadata or DJI gimbal yaw and pitch, so the nadir appears at its correct world direction. Candidate locations are selected using their GPS bearing and distance within the current Area.
 
 Run `npm test` for navigation tests and `npm run build` for a production build.

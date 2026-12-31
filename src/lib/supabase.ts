@@ -24,6 +24,7 @@ export type Panorama = {
   latitude: number | null;
   longitude: number | null;
   heading_degrees: number;
+  camera_pitch_degrees: number | null;
   altitude_m: number | null;
   created_at: string;
 };

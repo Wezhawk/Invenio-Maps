@@ -4,6 +4,7 @@ export type PanoramaMetadata = {
   latitude: number | null;
   longitude: number | null;
   headingDegrees: number;
+  cameraPitchDegrees: number | null;
   altitudeMeters: number | null;
 };
 
@@ -16,7 +17,10 @@ type ExifResult = Record<string, unknown> & {
   GpsLatitude?: number | string;
   GpsLongitude?: number | string;
   AbsoluteAltitude?: number | string;
+  PoseHeadingDegrees?: number | string;
+  PosePitchDegrees?: number | string;
   GimbalYawDegree?: number | string;
+  GimbalPitchDegree?: number | string;
   FlightYawDegree?: number | string;
 };
 
@@ -29,7 +33,14 @@ function numericValue(value: unknown): number | null {
   return null;
 }
 
-export async function readPanoramaMetadata(file: File): Promise<PanoramaMetadata> {
+export function cameraPitchDegrees(exif: ExifResult | undefined): number | null {
+  return (
+    numericValue(exif?.PosePitchDegrees) ??
+    numericValue(exif?.GimbalPitchDegree)
+  );
+}
+
+export async function readPanoramaMetadata(file: Blob): Promise<PanoramaMetadata> {
   const exif = (await exifr.parse(file, {
     gps: true,
     xmp: true,
@@ -47,6 +58,7 @@ export async function readPanoramaMetadata(file: File): Promise<PanoramaMetadata
   const altitude =
     numericValue(exif?.AbsoluteAltitude) ?? numericValue(exif?.GPSAltitude);
   const heading =
+    numericValue(exif?.PoseHeadingDegrees) ??
     numericValue(exif?.GimbalYawDegree) ??
     numericValue(exif?.FlightYawDegree) ??
     0;
@@ -56,5 +68,6 @@ export async function readPanoramaMetadata(file: File): Promise<PanoramaMetadata
     longitude,
     headingDegrees: ((heading % 360) + 360) % 360,
     altitudeMeters: altitude,
+    cameraPitchDegrees: cameraPitchDegrees(exif),
   };
 }
