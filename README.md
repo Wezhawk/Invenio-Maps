@@ -30,7 +30,7 @@ Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env`, then run:
 npm run dev
 ```
 
-Open the printed local URL. Sign in through **Admin sign in**, create an Area, then upload a JPEG or PNG panorama. The uploader reads GPS coordinates and DJI `GimbalYawDegree` / `FlightYawDegree` metadata when present; review or enter values manually before uploading. Images should be equirectangular panorama spheres. The included `Panoramas` folder contains sample DJI JPEGs that can be selected in the upload dialog.
+Open the printed local URL. Sign in through **Admin sign in**, create an Area, then select one or more JPEG or PNG panoramas to upload to it. The uploader reads GPS coordinates and DJI `GimbalYawDegree` / `FlightYawDegree` metadata for each image when present; review or enter values individually before uploading. Images should be equirectangular panorama spheres. The included `Panoramas` folder contains sample DJI JPEGs that can be selected in the upload dialog.
 
 ## GitHub Pages deployment
 

@@ -31,6 +31,14 @@ type DraftMetadata = {
   altitude: string;
 };
 
+type PendingUpload = {
+  id: string;
+  file: File;
+  metadata: DraftMetadata;
+  metadataLoading: boolean;
+  metadataError: string;
+};
+
 const emptyMetadata: DraftMetadata = {
   latitude: "",
   longitude: "",
@@ -51,8 +59,7 @@ function App() {
   const [areaName, setAreaName] = useState("");
   const [areaDescription, setAreaDescription] = useState("");
   const [uploadArea, setUploadArea] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [draftMetadata, setDraftMetadata] = useState<DraftMetadata>(emptyMetadata);
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
@@ -159,95 +166,153 @@ function App() {
     }
   };
 
-  const chooseFile = async (nextFile: File | null) => {
-    setFile(nextFile);
-    setDraftMetadata(emptyMetadata);
+  const chooseFiles = async (files: File[]) => {
     clearAlerts();
-    if (!nextFile) return;
-    try {
-      const metadata = await readPanoramaMetadata(nextFile);
-      setDraftMetadata({
-        latitude: metadata.latitude?.toString() ?? "",
-        longitude: metadata.longitude?.toString() ?? "",
-        heading: metadata.headingDegrees.toString(),
-        altitude: metadata.altitudeMeters?.toString() ?? "",
-      });
-    } catch (metadataError) {
-      setError(
-        `Could not read image metadata. Enter the location manually to continue. ${
-          (metadataError as Error).message
-        }`,
-      );
+    const newUploads = files.map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      metadata: emptyMetadata,
+      metadataLoading: true,
+      metadataError: "",
+    }));
+    setPendingUploads((current) => [...current, ...newUploads]);
+    for (const upload of newUploads) {
+      try {
+        const metadata = await readPanoramaMetadata(upload.file);
+        setPendingUploads((current) =>
+          current.map((item) =>
+            item.id === upload.id
+              ? {
+                  ...item,
+                  metadataLoading: false,
+                  metadata: {
+                    latitude: metadata.latitude?.toString() ?? "",
+                    longitude: metadata.longitude?.toString() ?? "",
+                    heading: metadata.headingDegrees.toString(),
+                    altitude: metadata.altitudeMeters?.toString() ?? "",
+                  },
+                }
+              : item,
+          ),
+        );
+      } catch (metadataError) {
+        setPendingUploads((current) =>
+          current.map((item) =>
+            item.id === upload.id
+              ? {
+                  ...item,
+                  metadataLoading: false,
+                  metadataError: `Could not read image metadata: ${(metadataError as Error).message}`,
+                }
+              : item,
+          ),
+        );
+      }
     }
   };
 
   const uploadPanorama = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!supabase || !file || !uploadArea) return;
-    const latitude = Number(draftMetadata.latitude);
-    const longitude = Number(draftMetadata.longitude);
-    const heading = Number(draftMetadata.heading);
-    const altitude =
-      draftMetadata.altitude.trim() === "" ? null : Number(draftMetadata.altitude);
-    if (
-      !Number.isFinite(latitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      !Number.isFinite(longitude) ||
-      longitude < -180 ||
-      longitude > 180 ||
-      !Number.isFinite(heading) ||
-      (altitude !== null && !Number.isFinite(altitude))
-    ) {
-      setError("Enter valid latitude, longitude, heading, and altitude values.");
+    if (!supabase || pendingUploads.length === 0 || !uploadArea) return;
+    const invalidUpload = pendingUploads.find(({ metadata }) => {
+      const latitude = Number(metadata.latitude);
+      const longitude = Number(metadata.longitude);
+      const heading = Number(metadata.heading);
+      const altitude = metadata.altitude.trim() === "" ? null : Number(metadata.altitude);
+      return (
+        !Number.isFinite(latitude) ||
+        latitude < -90 ||
+        latitude > 90 ||
+        !Number.isFinite(longitude) ||
+        longitude < -180 ||
+        longitude > 180 ||
+        !Number.isFinite(heading) ||
+        (altitude !== null && !Number.isFinite(altitude))
+      );
+    });
+    if (invalidUpload) {
+      setError(`Enter valid location and facing values for ${invalidUpload.file.name}.`);
       return;
     }
+
     clearAlerts();
     setWorking(true);
-    const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
-    const imagePath = `${uploadArea}/${crypto.randomUUID()}.${extension}`;
-    const { error: storageError } = await supabase.storage
-      .from("panoramas")
-      .upload(imagePath, file, {
-        cacheControl: "3600",
-        contentType: file.type || "image/jpeg",
-        upsert: false,
-      });
-    if (storageError) {
-      setWorking(false);
-      setError(storageError.message);
-      return;
-    }
-    const { error: recordError } = await supabase.from("panoramas").insert({
-      area_id: uploadArea,
-      title: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "),
-      image_path: imagePath,
-      latitude,
-      longitude,
-      heading_degrees: normalizeHeading(heading),
-      altitude_m: altitude,
-    });
-    if (recordError) {
-      const { error: cleanupError } = await supabase.storage
+    const failures: string[] = [];
+    const failedUploadIds: string[] = [];
+    let uploadedCount = 0;
+    for (const upload of pendingUploads) {
+      const { file, metadata } = upload;
+      const latitude = Number(metadata.latitude);
+      const longitude = Number(metadata.longitude);
+      const heading = Number(metadata.heading);
+      const altitude = metadata.altitude.trim() === "" ? null : Number(metadata.altitude);
+      const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
+      const imagePath = `${uploadArea}/${crypto.randomUUID()}.${extension}`;
+      const { error: storageError } = await supabase.storage
         .from("panoramas")
-        .remove([imagePath]);
-      setWorking(false);
-      setError(
-        cleanupError
-          ? `Could not save panorama metadata (${recordError.message}) or remove its uploaded image (${cleanupError.message}).`
-          : `Could not save panorama metadata: ${recordError.message}`,
-      );
-      return;
+        .upload(imagePath, file, {
+          cacheControl: "3600",
+          contentType: file.type || "image/jpeg",
+          upsert: false,
+        });
+      if (storageError) {
+        failedUploadIds.push(upload.id);
+        failures.push(`${file.name}: ${storageError.message}`);
+        continue;
+      }
+
+      const { error: recordError } = await supabase.from("panoramas").insert({
+        area_id: uploadArea,
+        title: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "),
+        image_path: imagePath,
+        latitude,
+        longitude,
+        heading_degrees: normalizeHeading(heading),
+        altitude_m: altitude,
+      });
+      if (recordError) {
+        failedUploadIds.push(upload.id);
+        const { error: cleanupError } = await supabase.storage
+          .from("panoramas")
+          .remove([imagePath]);
+        failures.push(
+          cleanupError
+            ? `${file.name}: metadata save failed (${recordError.message}); uploaded image cleanup failed (${cleanupError.message}).`
+            : `${file.name}: metadata save failed (${recordError.message}).`,
+        );
+        continue;
+      }
+      uploadedCount += 1;
     }
+
     setWorking(false);
-    setFile(null);
-    setDraftMetadata(emptyMetadata);
-    setMessage("Panorama uploaded.");
+    setPendingUploads((current) =>
+      current.filter((upload) => failedUploadIds.includes(upload.id)),
+    );
+    setMessage(
+      failures.length
+        ? `${uploadedCount} of ${pendingUploads.length} panoramas uploaded. ${failures.join(" ")}`
+        : `${uploadedCount} panoramas uploaded.`,
+    );
     try {
       await loadContent();
     } catch (loadError) {
       setError((loadError as Error).message);
     }
+  };
+
+  const updateUploadMetadata = (
+    id: string,
+    field: keyof DraftMetadata,
+    value: string,
+  ) => {
+    setPendingUploads((current) =>
+      current.map((upload) =>
+        upload.id === id
+          ? { ...upload, metadata: { ...upload.metadata, [field]: value } }
+          : upload,
+      ),
+    );
   };
 
   const removePanorama = async (panorama: Panorama) => {
@@ -479,33 +544,70 @@ function App() {
                   <div className="admin-section-heading"><h3>Add a panorama</h3><span>02</span></div>
                   {areas.length === 0 ? <p className="form-note">Create an area before uploading a panorama.</p> : (
                     <>
-                      <label>Area<select value={uploadArea} onChange={(event) => setUploadArea(event.target.value)} required>
+                      <label>Area<select value={uploadArea} onChange={(event) => setUploadArea(event.target.value)} disabled={working} required>
                         <option value="">Choose an area</option>
                         {areas.map((area) => <option value={area.id} key={area.id}>{area.name}</option>)}
                       </select></label>
                       <label className="file-picker">
-                        Panorama image
+                        Panorama images
                         <span className="file-drop">
                           <ImagePlus size={20} />
-                          <strong>{file ? file.name : "Choose an equirectangular image"}</strong>
-                          <small>JPEG or PNG · GPS metadata is read when available</small>
+                          <strong>
+                            {pendingUploads.length
+                              ? `${pendingUploads.length} image${pendingUploads.length === 1 ? "" : "s"} selected`
+                              : "Choose equirectangular images"}
+                          </strong>
+                          <small>Choose multiple JPEG or PNG files · GPS metadata is read when available</small>
                         </span>
-                        <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={(event) => void chooseFile(event.target.files?.[0] ?? null)} required />
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                          multiple
+                          disabled={working || pendingUploads.some((upload) => upload.metadataLoading)}
+                          onChange={(event) => {
+                            const files = Array.from(event.currentTarget.files ?? []);
+                            event.currentTarget.value = "";
+                            void chooseFiles(files);
+                          }}
+                        />
                       </label>
-                      {file && (
-                        <div className="metadata-fields">
-                          <p>Image metadata <span>Review or edit the extracted position and facing.</span></p>
-                          <div className="field-pair">
-                            <label>Latitude<input type="number" step="any" min="-90" max="90" value={draftMetadata.latitude} onChange={(event) => setDraftMetadata({ ...draftMetadata, latitude: event.target.value })} required /></label>
-                            <label>Longitude<input type="number" step="any" min="-180" max="180" value={draftMetadata.longitude} onChange={(event) => setDraftMetadata({ ...draftMetadata, longitude: event.target.value })} required /></label>
+                      {pendingUploads.map((upload) => (
+                        <div className="metadata-fields" key={upload.id}>
+                          <div className="upload-file-heading">
+                            <p>
+                              {upload.file.name}
+                              <span>
+                                {upload.metadataError ||
+                                  (upload.metadataLoading
+                                    ? "Reading image metadata…"
+                                    : "Review or edit the extracted position and facing.")}
+                              </span>
+                            </p>
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label={`Remove ${upload.file.name} from upload`}
+                              disabled={working}
+                              onClick={() =>
+                                setPendingUploads((current) =>
+                                  current.filter((item) => item.id !== upload.id),
+                                )
+                              }
+                            >
+                              <X size={15} />
+                            </button>
                           </div>
                           <div className="field-pair">
-                            <label>Facing (° from north)<input type="number" step="any" value={draftMetadata.heading} onChange={(event) => setDraftMetadata({ ...draftMetadata, heading: event.target.value })} required /></label>
-                            <label>Altitude (m) <span className="optional">optional</span><input type="number" step="any" value={draftMetadata.altitude} onChange={(event) => setDraftMetadata({ ...draftMetadata, altitude: event.target.value })} /></label>
+                            <label>Latitude<input type="number" step="any" min="-90" max="90" value={upload.metadata.latitude} onChange={(event) => updateUploadMetadata(upload.id, "latitude", event.target.value)} disabled={working || upload.metadataLoading} required /></label>
+                            <label>Longitude<input type="number" step="any" min="-180" max="180" value={upload.metadata.longitude} onChange={(event) => updateUploadMetadata(upload.id, "longitude", event.target.value)} disabled={working || upload.metadataLoading} required /></label>
+                          </div>
+                          <div className="field-pair">
+                            <label>Facing (° from north)<input type="number" step="any" value={upload.metadata.heading} onChange={(event) => updateUploadMetadata(upload.id, "heading", event.target.value)} disabled={working || upload.metadataLoading} required /></label>
+                            <label>Altitude (m) <span className="optional">optional</span><input type="number" step="any" value={upload.metadata.altitude} onChange={(event) => updateUploadMetadata(upload.id, "altitude", event.target.value)} disabled={working || upload.metadataLoading} /></label>
                           </div>
                         </div>
-                      )}
-                      <button className="primary-button" disabled={working || !file || !uploadArea}><ImagePlus size={16} /> {working ? "Uploading…" : "Upload panorama"}</button>
+                      ))}
+                      <button className="primary-button" disabled={working || !pendingUploads.length || pendingUploads.some((upload) => upload.metadataLoading) || !uploadArea}><ImagePlus size={16} /> {working ? "Uploading…" : pendingUploads.length ? `Upload ${pendingUploads.length} panorama${pendingUploads.length === 1 ? "" : "s"}` : "Upload panoramas"}</button>
                     </>
                   )}
                 </form>

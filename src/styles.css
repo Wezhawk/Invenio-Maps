@@ -299,8 +299,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .file-drop strong { max-width: 100%; overflow: hidden; color: #37463b; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .file-drop small { color: #879188; font-size: 9px; font-weight: 400; }
 .metadata-fields { display: grid; gap: 11px; padding: 13px; background: #eef0e9; }
-.metadata-fields > p { margin: 0; color: #46564a; font-size: 11px; font-weight: 600; }
-.metadata-fields > p span { display: block; margin-top: 4px; color: #879188; font-size: 9px; font-weight: 400; }
+.upload-file-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.upload-file-heading p { min-width: 0; margin: 0; overflow-wrap: anywhere; color: #46564a; font-size: 11px; font-weight: 600; }
+.upload-file-heading p span { display: block; margin-top: 4px; color: #879188; font-size: 9px; font-weight: 400; }
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .field-pair .admin-form label { min-width: 0; }
 
